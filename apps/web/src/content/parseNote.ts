@@ -333,7 +333,7 @@ function buildRows(blocks: NoteBlock[]): LayoutRow[] {
  * 结果是讲义里每个独立公式都挤进行内，带 `\tag` 的还会直接报错。
  * 判据看源码：段落里只有一个行内公式、且它在源码里以 `$$` 开头。
  */
-function promoteDisplayMath(tree: Nodes, source: string): void {
+export function promoteDisplayMath(tree: Nodes, source: string): void {
   if (!('children' in tree)) return;
   const kids = tree.children as RootContent[];
   kids.forEach((n, i) => {

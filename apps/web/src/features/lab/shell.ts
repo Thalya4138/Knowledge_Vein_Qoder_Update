@@ -221,7 +221,9 @@ body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 Georgia,'So
 .v{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:28px;max-width:1280px;margin:0 auto;padding:24px}
 .v-stagewrap{position:relative;min-height:420px;border:1px solid var(--line);border-radius:10px;background:var(--stage);overflow:hidden}
 #v-stage{position:absolute;inset:0}
-#v-stage>*{max-width:100%}
+#v-stage>*{max-width:100%;max-height:100%}
+#v-stage svg{max-width:100%;height:auto}
+#v-stage canvas,#v-stage img{max-width:100%;max-height:100%;object-fit:contain}
 .v-loading,.v-error{position:absolute;inset:auto 0 0 0;margin:0;padding:10px 16px;font-size:14px;background:var(--paper);border-top:1px solid var(--line)}
 .v-error{color:#b3402e;top:0;bottom:auto;border-top:0;border-bottom:1px solid var(--line)}
 .v-caveat{position:absolute;top:8px;left:12px;margin:0;font-size:12px;color:var(--ink2);background:var(--paper);padding:2px 8px;border-radius:6px;opacity:.9}
@@ -248,6 +250,13 @@ body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 Georgia,'So
 .v-facts ul{padding-left:18px;margin:8px 0}
 .v-src{opacity:.8}
 button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* 单屏自适应：宽度够就画布在左、阐释在右，整页不滚动；高度随视口，右侧栏内部滚动 */
+@media (min-width:881px){
+  html,body{height:100%;overflow:hidden}
+  .v{height:100dvh;max-width:none;padding:18px 22px;gap:24px;grid-template-rows:minmax(0,1fr)}
+  .v-stagewrap{min-height:0}
+  .v-side{overflow-y:auto;min-height:0;padding-right:2px}
+}
 @media (max-width:880px){.v{grid-template-columns:1fr;padding:16px}.v-stagewrap{min-height:340px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>`;

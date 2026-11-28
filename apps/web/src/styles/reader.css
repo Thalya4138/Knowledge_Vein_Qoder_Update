@@ -53,7 +53,7 @@
 .nr-main .nr-co-body > p { text-indent: 2em; text-align: justify; }
 .nr-main li > p { text-indent: 0; }
 .nr-blk img, .nr-co-body img, .nr-fig img, .nr-fig svg { max-width: 100%; }
-.nr-main .katex-display { margin: 0.5em 0 0.6em; }
+.nr-main .katex-display { margin: 0.5em 0 0.6em; overflow-x: auto; overflow-y: hidden; max-width: 100%; }
 .nr-blk blockquote { margin: 0 0 10px; }
 .nr-blk pre { overflow-x: auto; }
 
@@ -810,7 +810,7 @@ details.nr-training > .nr-co-body { column-count: 1; }
 }
 
 /* 栏目里万一出现独立公式：居中、不缩进（问题探讨里不提倡写独立公式，见 DESIGN.md §13 第 13 条） */
-.nr-co-body .katex-display { text-align: center; text-indent: 0; margin: 0.4em 0; }
+.nr-co-body .katex-display { text-align: center; text-indent: 0; margin: 0.4em 0; overflow-x: auto; overflow-y: hidden; max-width: 100%; }
 
 /* 链接型资源卡（清单外的资源）：与清单资源卡同一个样子 */
 a.nr-res { text-decoration: none; color: inherit; }

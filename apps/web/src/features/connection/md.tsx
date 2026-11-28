@@ -1,5 +1,5 @@
 import { toHtml } from 'hast-util-to-html';
-import { parseMarkdown } from '../../content/parseNote';
+import { parseMarkdown, promoteDisplayMath } from '../../content/parseNote';
 import { renderNodes } from '../../content/render';
 import 'katex/dist/katex.min.css';
 
@@ -14,7 +14,10 @@ export function renderMd(md: string): string {
   if (hit !== undefined) return hit;
   let html: string;
   try {
-    html = toHtml(renderNodes(parseMarkdown(md).children).hast);
+    const root = parseMarkdown(md);
+    // 模型常把独立公式写成单行 `$$…$$`：remark-math 当行内公式，带 \tag 的会报错显示成红字源码。提升为公式块（与阅读器同一条规则）
+    promoteDisplayMath(root, md);
+    html = toHtml(renderNodes(root.children).hast);
   } catch {
     html = md.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
   }

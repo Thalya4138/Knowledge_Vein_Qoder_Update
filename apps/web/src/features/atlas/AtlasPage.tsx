@@ -278,6 +278,7 @@ function WorkspaceAtlas({ workspace, mapId, onWorkspace }: { workspace: Workspac
         {/* 标题只用标题字体子集里有的字；工作区名是用户内容，放在面包屑里 */}
         <h1 className="display">{t('这个工作区没有导图', 'This workspace has no map yet')}</h1>
         <MapGenerate
+          id={workspace.id}
           name={workspace.name}
           store={load.store}
           graph={maps.graph}
@@ -403,7 +404,7 @@ function WorkspaceAtlas({ workspace, mapId, onWorkspace }: { workspace: Workspac
         </p>
       )}
       {mechanics ? null : map!.id === 'mind' ? (
-        <MindAssist canvas={() => canvasRef.current} store={load.store} graph={maps.graph} name={workspace.name} syncTick={syncTick} />
+        <MindAssist id={workspace.id} canvas={() => canvasRef.current} store={load.store} graph={maps.graph} name={workspace.name} syncTick={syncTick} />
       ) : (
         <AskBar placeholder={t('让它帮你出题，或照你的想法新建一张图', 'Ask it to quiz you, or to draft a new map your way')} />
       )}

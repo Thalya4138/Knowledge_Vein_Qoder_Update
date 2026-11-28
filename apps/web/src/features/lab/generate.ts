@@ -1,10 +1,11 @@
-import { chat, extractJson, ModelError } from '../../ai/chat';
+import { chat, extractJson, ModelError, type ContentPart } from '../../ai/chat';
 import { promptFor } from '../../ai/prompts';
 import { readText, writeText } from '../../store/open';
 import type { WorkspaceStore } from '../../store/types';
 import type { ModelConfig } from '../../ui/prefs';
 import type { GraphLike } from '../atlas/mindDoc';
 import { gatherContext } from '../connection/exploreAi';
+import { indexedBranchPages } from '../connection/pdfPages';
 import { ALLOWED_ORIGINS, AUTO_CHOICES, capOf, PHET_SIMS, resolveTool, SHARED_LIBS, type ToolCap } from './toolCaps';
 import { assemblePage, checkCore } from './shell';
 
@@ -96,15 +97,27 @@ function libsFor(cap: ToolCap): string {
   return `## 可用的库（只能加载这些地址，原样照抄）\n${libs.map((l) => `- ${l}`).join('\n')}\n用法：${cap.hint ?? '无'}\n`;
 }
 
-async function contextText(store: WorkspaceStore | null, graph: GraphLike | null, q: string): Promise<string> {
-  if (!store) return '';
+async function contextText(store: WorkspaceStore | null, graph: GraphLike | null, q: string): Promise<{ text: string; pages: ContentPart[] }> {
+  if (!store) return { text: '', pages: [] };
   try {
     const ctx = await gatherContext(store, graph, q);
     const spans = ctx.spans.slice(0, 5);
-    if (!spans.length) return '';
-    return `## 工作区片段（讲义原文，事实优先从这里取；引用时写它的 anchor）\n${spans.map((s) => `### ${s.anchor}\n${s.text.slice(0, 1600)}`).join('\n\n')}\n`;
+    const spanText = spans.length
+      ? `## 工作区片段（讲义原文，事实优先从这里取；引用时写它的 anchor）\n${spans.map((s) => `### ${s.anchor}\n${s.text.slice(0, 1600)}`).join('\n\n')}\n`
+      : '';
+    // 工作区里有扫描版 PDF 且页码索引命中：把对应的书页图附在计划消息里，让模型按真实页码取事实
+    for (const b of ctx.scanBooks) {
+      const hit = await indexedBranchPages(store, b.path, b.key, { name: b.name, size: b.size }, q);
+      if (hit) {
+        return {
+          text: `${spanText}## 教材书页\n《${hit.name}》第 ${hit.from}–${hit.to} 页（按页码索引定位，图随消息发出；引用教材就用这些真实页码，不换算印刷页码、不编造页码）。\n`,
+          pages: hit.pages,
+        };
+      }
+    }
+    return { text: spanText, pages: [] };
   } catch {
-    return '';
+    return { text: '', pages: [] };
   }
 }
 
@@ -159,11 +172,12 @@ export async function generateViz(input: GenInput): Promise<GenRun> {
   const system = { role: 'system' as const, content: prompt.text };
   const menu = toolMenu(requested);
   const ctx = await contextText(store, graph, q);
-  const head = `## 读者想看懂的\n${q}\n\n${menu.text}\n${phetList()}\n${ctx}`;
+  const head = `## 读者想看懂的\n${q}\n\n${menu.text}\n${phetList()}\n${ctx.text}`;
 
   const planLabel = '拟计划：选工具、定要让人看见什么';
   report({ step: 'plan', label: planLabel });
-  const planRaw = await chat(model, [system, { role: 'user', content: `${head}\n${PLAN_FORMAT}` }], signal, 4096, (d) =>
+  const planMsg: string | ContentPart[] = ctx.pages.length ? [{ type: 'text', text: `${head}\n${PLAN_FORMAT}` }, ...ctx.pages] : `${head}\n${PLAN_FORMAT}`;
+  const planRaw = await chat(model, [system, { role: 'user', content: planMsg }], signal, 4096, (d) =>
     report({ step: 'plan', label: planLabel, chars: d.text.length, thinking: d.thinking }),
   );
   const plan = checkPlan(extractJson(planRaw), menu.cap?.name ?? null);

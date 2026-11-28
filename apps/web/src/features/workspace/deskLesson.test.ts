@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
-import { assembleLesson, candidateToResource, ensureHeading, firstSentence, lessonChanges, mergeManifest, parseCandidates, parseDraft, sampleCandidates, sampleLesson, splitSections } from './deskLesson';
+import { assembleLesson, candidateToResource, checkSectionDraft, ensureHeading, firstSentence, lessonChanges, mergeManifest, parseCandidates, parseDraft, sampleCandidates, sampleLesson, splitSections } from './deskLesson';
 
 const at = (rel: string) => fileURLToPath(new URL(rel, import.meta.url));
 const schema = JSON.parse(readFileSync(at('../../../../../schemas/manifest.schema.json'), 'utf8')) as object;
@@ -68,6 +68,64 @@ describe('deskLesson · 资源发现与讲义生成', () => {
     const md = sampleLesson();
     expect(md.length).toBeGreaterThan(500);
     expect(md).toContain('[!');
+  });
+});
+
+describe('checkSectionDraft · 逐节确定性检查（agent 工作方式的检查＋修复）', () => {
+  const good = [
+    '## 正交投影',
+    '',
+    '> [!problem] 问题探讨',
+    '> 引子。',
+    '',
+    '> [!focus]+ 本节聚焦',
+    '> - 怎么判断成立？',
+    '',
+    '正文。',
+    '',
+    '> [!training] 思维训练',
+    '> 任务。',
+    '',
+    '> [!exercise]- 练习与应用',
+    '> 概念检测。',
+  ].join('\n');
+
+  it('四必需栏目齐全、无资源卡、无页码：通过', () => {
+    expect(checkSectionDraft(good, { spanIds: null, scan: null })).toEqual([]);
+  });
+
+  it('缺栏目逐个报', () => {
+    const issues = checkSectionDraft('## 甲\n正文。', { spanIds: null, scan: null });
+    const all = issues.join('');
+    expect(all).toContain('问题探讨');
+    expect(all).toContain('本节聚焦');
+    expect(all).toContain('思维训练');
+    expect(all).toContain('练习与应用');
+  });
+
+  it('资源卡：缺 span id 报、不在清单报、在清单不报、清单为空报', () => {
+    expect(checkSectionDraft(`${good}\n\n> [!res] s.zzz`, { spanIds: new Set(['s.1']), scan: null }).join('')).toContain('不在清单');
+    expect(checkSectionDraft(`${good}\n\n> [!res]`, { spanIds: new Set(['s.1']), scan: null }).join('')).toContain('没有紧跟 span id');
+    expect(checkSectionDraft(`${good}\n\n> [!res] s.1`, { spanIds: new Set(['s.1']), scan: null })).toEqual([]);
+    expect(checkSectionDraft(`${good}\n\n> [!res] s.1`, { spanIds: null, scan: null }).join('')).toContain('清单里没有任何片段');
+  });
+
+  it('扫描件页码：超区间报，区间内不报；无关资源页码不查', () => {
+    const ctx = { spanIds: null, scan: { name: '电磁学.pdf', from: 51, to: 57 } };
+    expect(checkSectionDraft(`${good}\n\n引《电磁学.pdf》第 200 页。`, ctx).join('')).toContain('不在本节给定页区间');
+    expect(checkSectionDraft(`${good}\n\n引《电磁学.pdf》第 55 页。`, ctx)).toEqual([]);
+    expect(checkSectionDraft(`${good}\n\n引《别的书》第 200 页。`, ctx)).toEqual([]);
+  });
+
+  it('frontmatter 开头与章标题 h1 报错', () => {
+    expect(checkSectionDraft(`---\ntitle: x\n---\n${good}`, { spanIds: null, scan: null }).join('')).toContain('frontmatter');
+    expect(checkSectionDraft(`${good}\n\n# 章标题`, { spanIds: null, scan: null }).join('')).toContain('一级标题');
+  });
+
+  it('围栏代码块里的标记不计入栏目', () => {
+    expect(checkSectionDraft(`${good}\n\n\`\`\`\n> [!problem] 示例代码里的标记\n\`\`\``, { spanIds: null, scan: null })).toEqual([]);
+    const noReal = '## 甲\n正文。\n\n```\n> [!problem] x\n> [!focus] x\n> [!training] x\n> [!exercise] x\n```';
+    expect(checkSectionDraft(noReal, { spanIds: null, scan: null }).join('')).toContain('问题探讨');
   });
 });
 

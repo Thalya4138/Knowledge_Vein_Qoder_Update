@@ -1,8 +1,9 @@
-import { chat, extractJson, ModelError } from '../../ai/chat';
+import { chat, extractJson, ModelError, type ChatMessage, type ContentPart, type StreamProgress } from '../../ai/chat';
 import { promptFor } from '../../ai/prompts';
 import { readJson, readText } from '../../store/open';
 import type { WorkspaceStore } from '../../store/types';
 import type { ModelConfig } from '../../ui/prefs';
+import { indexedBranchPages } from '../connection/pdfPages';
 import { DEFAULT_VIEW, type GraphLike, type MDoc, type MNode } from './mindDoc';
 
 /**
@@ -30,6 +31,8 @@ export interface MindInput {
   /** 更新时传入用户当前的导图；生成时为 null */
   existingMap: MDoc | null;
   userRequest: string;
+  /** 工作区里的 PDF 教材（「书名:大小」匹配键）：学习工作台读整书记下页码后，逐枝生成时按键查回页码、附书页图 */
+  scanBooks: { path: string; name: string; size: number; key: string }[];
 }
 
 export interface Collected {
@@ -46,6 +49,7 @@ export const UPDATE_BUDGET = 12_000;
 export const SPAN_CAP = 2_400;
 
 const NOTE_FILE = /\.(md|markdown|txt)$/i;
+const PDF_FILE = /\.pdf$/i;
 const SKIP = /^(maps|\.vein)\//;
 
 /** 按标题切成片段，每段记下出处锚点。 */
@@ -90,8 +94,17 @@ export interface CollectOpts {
 }
 
 export async function collectInput(store: WorkspaceStore, title: string, graph: GraphLike | null, opts: CollectOpts = {}): Promise<Collected> {
-  const entries = (await store.list('')).filter((e) => NOTE_FILE.test(e.path) && !SKIP.test(e.path));
+  const allEntries = await store.list('');
+  const entries = allEntries.filter((e) => NOTE_FILE.test(e.path) && !SKIP.test(e.path));
   entries.sort((a, b) => a.path.localeCompare(b.path, 'zh'));
+  // 工作区里的 PDF 教材全部记下「书名:大小」匹配键（不必读内容）：页码索引只在扫描版整理时落盘，
+  // 逐枝生成时按这个键查索引，查得到就附书页图，查不到就照旧走纯文字
+  const scanBooks: MindInput['scanBooks'] = [];
+  for (const e of allEntries) {
+    if (PDF_FILE.test(e.path) && !SKIP.test(e.path)) {
+      scanBooks.push({ path: e.path, name: e.path.split('/').pop() ?? e.path, size: e.size, key: `${e.path}:${e.hash || e.size}` });
+    }
+  }
   let kb: MindInput['kb'] = null;
   try {
     kb = await readJson<{ title?: string; subtitle?: string }>(store, 'kb.json');
@@ -138,6 +151,7 @@ export async function collectInput(store: WorkspaceStore, title: string, graph: 
       notes: picked.map((x) => x.span),
       existingMap: null,
       userRequest: '生成一张思维导图',
+      scanBooks,
     },
     stats: { files: entries.length, chars, dropped, truncated },
   };
@@ -179,6 +193,8 @@ export interface Checked {
   fixes: string[];
   /** 不违规但不达标的地方（MINDMAP.md §6 自检） */
   warnings: string[];
+  /** 机器可读的违规明细：修复轮把它回喂给模型，让模型知道具体是哪条公式 / 出处 / ref 出了问题 */
+  violations: { id: string; field: 'f' | 'src' | 'ref' | 'dup'; value: string }[];
   count: number;
 }
 
@@ -228,6 +244,7 @@ export function checkOutput(raw: unknown, input: MindInput): Checked {
   let count = 0;
   let wide = 0;
   let seq = 0;
+  const violations: Checked['violations'] = [];
 
   const conv = (r: unknown, depth: number, index: number): MNode | null => {
     const x = r as Record<string, unknown> | null;
@@ -237,6 +254,7 @@ export function checkOutput(raw: unknown, input: MindInput): Checked {
     let id = depth === 0 ? 'root' : str(x.id, 60)?.replace(/[^\w.-]/g, '') || `g${++seq}`;
     if (seen.has(id)) {
       dupId += 1;
+      violations.push({ id, field: 'dup', value: id });
       id = `${id}-${++seq}`;
     }
     seen.add(id);
@@ -245,11 +263,15 @@ export function checkOutput(raw: unknown, input: MindInput): Checked {
     const ref = str(x.ref, 120);
     if (ref) {
       if (nodeIds.has(ref)) n.ref = ref;
-      else badRef += 1;
+      else {
+        badRef += 1;
+        violations.push({ id, field: 'ref', value: ref });
+      }
     }
     if (Array.isArray(x.f)) {
       const f = x.f.map((k) => str(k, 400)).filter((k): k is string => Boolean(k));
       const ok = f.filter((k) => corpus.includes(squash(k)) || kept.f.has(squash(k)));
+      for (const k of f) if (!ok.includes(k)) violations.push({ id, field: 'f', value: k });
       badF += f.length - ok.length;
       if (ok.length) n.f = ok;
     }
@@ -257,7 +279,10 @@ export function checkOutput(raw: unknown, input: MindInput): Checked {
     if (src) {
       if (anchors.has(src)) n.src = srcLabel(src);
       else if (kept.src.has(src)) n.src = src;
-      else badSrc += 1;
+      else {
+        badSrc += 1;
+        violations.push({ id, field: 'src', value: src });
+      }
     }
     for (const k of ['tag', 'tagNote', 'phen', 'contrast', 'notes'] as const) {
       const v = str(x[k]);
@@ -295,14 +320,245 @@ export function checkOutput(raw: unknown, input: MindInput): Checked {
     doc: { version: 2, title, root, links, view: prev ? { ...prev.view } : { ...DEFAULT_VIEW, layout: 'right' }, seq: Math.max(prev?.seq ?? 0, seq + count) },
     fixes,
     warnings,
+    violations,
     count,
   };
 }
 
-export async function generateMind(model: ModelConfig, store: WorkspaceStore, input: MindInput, signal?: AbortSignal): Promise<Checked> {
+/* ---------- 两步生成：大纲 → 逐枝（每步输出有界，不靠 JSON 续写） ---------- */
+
+const OUTLINE_CONTRACT = `## 本次输出格式（第一步：大纲，覆盖上文「输出」一节中与此冲突的部分）
+
+只输出一个 JSON 对象，不要任何解释或前后缀。结构：
+
+{ "title": "导图标题", "rootText": "中心主题文字", "branches": [{ "id": string, "text": string, "band": 0 | 1 | 2, "focus": string }] }
+
+- branches 是第一层主题，3–7 项；band 是问题 / 方法 / 推广（或原文自己的三个大分区）。
+- id：短英文，全图唯一；第二步逐枝生成时原样沿用，不许改。
+- focus：这一枝要讲什么，一两句；逐枝生成时模型只靠它和大纲理解这一枝的范围。
+- 这一步只写大纲，不写任何枝的子树。`;
+
+const BRANCH_CONTRACT = `## 本次输出格式（第二步：这一枝，覆盖上文「输出」一节中与此冲突的部分）
+
+只输出一个 JSON 对象，不要任何解释或前后缀。结构：
+
+{ "id": string, "branch": MNode }
+
+- id 必须原样照抄输入里本枝的 id。
+- branch 是这一枝的完整子树：根就是本枝主题（text 照抄大纲的 text），下面是它的子主题。
+- MNode 字段与规则同主合同：f 只抄 notes 原文、src 只填真实 anchor、ref 只填 nodes 里的 id；
+  kids 一层不超过 7 项；补充的 tag / tagNote / phen / contrast 没有出处就在字段末尾写「（未标出处）」。
+- 只写这一枝，不要写中心主题，也不要写其他枝。`;
+
+const REPAIR_CONTRACT = `## 本次输出格式（修复核对不过的地方，覆盖上文「输出」一节中与此冲突的部分）
+
+输入里列出了核对不过的项目（公式找不到原文 / 出处不是真实片段 / ref 不是图谱节点）和这几枝现在的 JSON。
+只输出一个 JSON 对象，不要任何解释或前后缀：
+
+{ "fixes": [{ "id": string, "branch": MNode }] }
+
+- id 原样照抄要修的枝 id；branch 是该枝修正后的完整子树：沿用原 id 与 text，只修正列出的问题；
+- 改不了的宁可删掉对应字段，不要编造公式、出处或 ref；
+- 没列出的枝不要出现在 fixes 里。`;
+
+interface Outline {
+  title: string;
+  rootText: string;
+  branches: { id: string; text: string; band: 0 | 1 | 2; focus: string }[];
+}
+
+/** 大纲的兜底规整：branches 为空直接判失败；id 去重、band 落进 0/1/2、最多 7 枝 */
+export function parseOutline(raw: unknown): Outline {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const seen = new Set<string>();
+  const branches: Outline['branches'] = [];
+  let seq = 0;
+  for (const b of Array.isArray(o.branches) ? o.branches : []) {
+    const x = (b ?? {}) as Record<string, unknown>;
+    const text = typeof x.text === 'string' && x.text.trim() ? x.text.trim().slice(0, 200) : '';
+    if (!text) continue;
+    let id = String(x.id ?? '').replace(/[^\w.-]/g, '') || `g${++seq}`;
+    while (seen.has(id)) id = `${id}-${++seq}`;
+    seen.add(id);
+    branches.push({
+      id,
+      text,
+      band: x.band === 0 || x.band === 1 || x.band === 2 ? x.band : (branches.length % 3) as 0 | 1 | 2,
+      focus: typeof x.focus === 'string' ? x.focus.trim().slice(0, 400) : '',
+    });
+  }
+  if (!branches.length) throw new ModelError('模型没有给出导图大纲（第一层主题）。');
+  return {
+    title: typeof o.title === 'string' && o.title.trim() ? o.title.trim().slice(0, 80) : '',
+    rootText: typeof o.rootText === 'string' && o.rootText.trim() ? o.rootText.trim().slice(0, 200) : '',
+    branches: branches.slice(0, 7),
+  };
+}
+
+/** 单枝笔记预算：逐枝生成时只带与本枝相关的片段，上下文有界 */
+export const BRANCH_NOTE_BUDGET = 12_000;
+
+/** 按枝的主题挑相关片段（同 collectInput 的打分），无命中时按原序收满预算 */
+export function notesForBranch(notes: NoteSpan[], branch: { text: string; focus: string }): NoteSpan[] {
+  const q = [...queryTerms(`${branch.text} ${branch.focus}`)].slice(0, 60);
+  const scored = notes.map((s, i) => {
+    const low = s.text.toLowerCase();
+    const hit = q.filter((t) => low.includes(t)).length;
+    return { s, i, score: hit / Math.sqrt(Math.max(200, s.text.length) / 200) };
+  });
+  if (scored.some((x) => x.score > 0)) scored.sort((a, b) => b.score - a.score || a.i - b.i);
+  const picked: { s: NoteSpan; i: number }[] = [];
+  let chars = 0;
+  for (const { s, i } of scored) {
+    const text = s.text.length > SPAN_CAP ? s.text.slice(0, SPAN_CAP) + '…' : s.text;
+    if (chars + text.length > BRANCH_NOTE_BUDGET) continue;
+    chars += text.length;
+    picked.push({ s: { anchor: s.anchor, text }, i });
+  }
+  picked.sort((a, b) => a.i - b.i);
+  return picked.map((x) => x.s);
+}
+
+/** 枝调用的原始输出只验 id 与结构，字段核对统一交给 checkOutput */
+function parseBranch(raw: unknown, b: Outline['branches'][number]): Record<string, unknown> {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const node = o.branch as Record<string, unknown> | null;
+  if (!node || typeof node !== 'object' || typeof node.text !== 'string' || !node.text.trim()) {
+    throw new ModelError(`「${b.text}」这一枝没有返回内容。`);
+  }
+  return { ...node, id: b.id, band: b.band };
+}
+
+export interface GenProgress {
+  /** 这一步的名字，给人看 */
+  label: string;
+  /** 这一步已写出的正文字数 */
+  chars: number;
+  /** 这一步模型已思考的字数 */
+  thinking: number;
+}
+
+/** 模型可见的输入 JSON：scanBooks 是程序按「书名:大小」查页码用的，不进提示词 */
+function visibleInput(input: MindInput, notes?: NoteSpan[]): string {
+  const { scanBooks: _sb, ...rest } = input;
+  return JSON.stringify(notes ? { ...rest, notes } : rest, null, 1);
+}
+
+/** 逐枝生成前，按本枝主题查页码索引：命中就把教材书页图附在消息里，让模型按真实页码取内容 */
+async function branchPages(store: WorkspaceStore, books: MindInput['scanBooks'], query: string): Promise<{ note: string; pages: ContentPart[] } | null> {
+  for (const b of books) {
+    try {
+      const hit = await indexedBranchPages(store, b.path, b.key, { name: b.name, size: b.size }, query);
+      if (hit) {
+        return {
+          note: `## 教材书页\n《${hit.name}》第 ${hit.from}–${hit.to} 页（按页码索引定位，图随消息发出；引用教材就用这些真实页码，不换算印刷页码、不编造页码）。\n`,
+          pages: hit.pages,
+        };
+      }
+    } catch {
+      // 渲染失败照旧走纯文字，不因此中断生成
+    }
+  }
+  return null;
+}
+
+export async function generateMind(
+  model: ModelConfig,
+  store: WorkspaceStore,
+  input: MindInput,
+  signal?: AbortSignal,
+  onProgress?: (p: GenProgress) => void,
+): Promise<Checked> {
   const { messages } = await buildMessages(store, input);
-  const answer = await chat(model, messages, signal);
-  return checkOutput(extractJson(answer), input);
+  const system = messages[0]!;
+  const step = (label: string) => (p: StreamProgress) => onProgress?.({ label, chars: p.text.length, thinking: p.thinking });
+  const inputJson = `\`\`\`json\n${visibleInput(input)}\n\`\`\``;
+
+  // 1) 大纲：只出第一层主题与分区，输出很小，不会撞上限
+  onProgress?.({ label: '拟大纲：先定第一层主题怎么分', chars: 0, thinking: 0 });
+  const outlineRaw = extractJson(await chat(model, [system, { role: 'user', content: `${OUTLINE_CONTRACT}\n\n## 输入\n\n${inputJson}` }], signal, 4096, step('拟大纲'), 'atlas.mindmap.outline'));
+  const outline = parseOutline(outlineRaw);
+
+  // 2) 逐枝：每枝只带大纲摘要与本枝相关片段，单枝输出有界
+  const kids: Record<string, unknown>[] = [];
+  for (const b of outline.branches) {
+    const label = `写「${b.text}」这一枝（共 ${outline.branches.length} 枝）`;
+    onProgress?.({ label, chars: 0, thinking: 0 });
+    const notes = notesForBranch(input.notes, b);
+    const brief = {
+      title: outline.title,
+      rootText: outline.rootText,
+      thisBranch: b,
+      siblings: outline.branches.filter((x) => x.id !== b.id).map(({ id, text, focus }) => ({ id, text, focus })),
+    };
+    const base = `${BRANCH_CONTRACT}\n\n## 大纲与本枝\n${JSON.stringify(brief, null, 1)}\n\n## 输入（notes 只附与本枝相关的片段）\n\`\`\`json\n${visibleInput(input, notes)}\n\`\`\``;
+    const scan = await branchPages(store, input.scanBooks, `${b.text} ${b.focus}`);
+    const content: string | ContentPart[] = scan ? [{ type: 'text', text: `${base}\n\n${scan.note}` }, ...scan.pages] : base;
+    const raw = extractJson(await chat(model, [system, { role: 'user', content }], signal, 8192, step(label), `atlas.mindmap.branch:${b.id}`));
+    kids.push(parseBranch(raw, b));
+  }
+
+  // 3) 合并 + 核对
+  let checked = checkOutput({ title: outline.title, root: { id: 'root', text: outline.rootText, kids } }, input);
+
+  // 4) 修复轮（一轮为限）：把违规明细回喂模型重写；再不过就按 checkOutput 的删除兜底
+  if (checked.violations.length && !signal?.aborted) checked = await repairRound(model, system, input, checked, signal, onProgress);
+  return checked;
+}
+
+/** 修复轮：只把出问题的枝与违规明细送回模型，让模型就地改；一轮为限，结果重新核对 */
+async function repairRound(
+  model: ModelConfig,
+  system: ChatMessage,
+  input: MindInput,
+  checked: Checked,
+  signal: AbortSignal | undefined,
+  onProgress?: (p: GenProgress) => void,
+): Promise<Checked> {
+  const ids = [...new Set(checked.violations.map((v) => v.id))];
+  const badBranches = checked.doc.root.kids.filter((k) => ids.includes(k.id));
+  if (!badBranches.length) return checked;
+  const label = `核对发现 ${checked.violations.length} 处问题，让模型重写一轮`;
+  onProgress?.({ label, chars: 0, thinking: 0 });
+  const problems = checked.violations.map((v) => {
+    const name = checked.doc.root.kids.find((k) => k.id === v.id)?.text ?? v.id;
+    if (v.field === 'f') return `- 枝 ${v.id}（${name}）：公式「${v.value}」在笔记原文里找不到`;
+    if (v.field === 'src') return `- 枝 ${v.id}（${name}）：出处「${v.value}」不是笔记里的真实片段`;
+    if (v.field === 'ref') return `- 枝 ${v.id}（${name}）：ref「${v.value}」不是图谱里的节点`;
+    return `- 枝 ${v.id}：id 重复`;
+  });
+  const notes = badBranches.flatMap((k) => notesForBranch(input.notes, { text: k.text, focus: '' })).slice(0, 200);
+  const user = [
+    REPAIR_CONTRACT,
+    '## 核对不过的地方',
+    ...problems,
+    '## 这几枝现在的 JSON',
+    '```json',
+    JSON.stringify(badBranches, null, 1),
+    '```',
+    '## 可用的笔记片段',
+    notes.map((s) => `[anchor: ${s.anchor}]\n${s.text}`).join('\n\n'),
+    '## 图谱节点 id',
+    JSON.stringify(input.nodes.map((n) => n.id)),
+  ].join('\n\n');
+  const raw = extractJson(await chat(model, [system, { role: 'user', content: user }], signal, 4096, (p) => onProgress?.({ label, chars: p.text.length, thinking: p.thinking }), 'atlas.mindmap.repair')) as {
+    fixes?: unknown;
+  };
+  const fixList = (Array.isArray(raw.fixes) ? raw.fixes : []).filter(
+    (f): f is { id: string; branch: Record<string, unknown> } => {
+      const x = (f ?? {}) as Record<string, unknown>;
+      return ids.includes(String(x.id ?? '')) && typeof x.branch === 'object' && x.branch !== null;
+    },
+  );
+  if (fixList.length) {
+    const next = JSON.parse(JSON.stringify(checked.doc)) as MDoc;
+    for (const f of fixList) {
+      const at = next.root.kids.findIndex((k) => k.id === f.id);
+      if (at >= 0) next.root.kids[at] = { ...f.branch, id: f.id } as MNode;
+    }
+    return checkOutput(next, input);
+  }
+  return checked;
 }
 
 /* ---------- 更新已有导图：AI 对话与「按资料更新」 ---------- */
@@ -329,14 +585,22 @@ export interface Updated {
   checked?: Checked;
 }
 
-export async function updateMind(model: ModelConfig, store: WorkspaceStore, input: MindInput, signal?: AbortSignal): Promise<Updated> {
+export async function updateMind(
+  model: ModelConfig,
+  store: WorkspaceStore,
+  input: MindInput,
+  signal?: AbortSignal,
+  onProgress?: (p: GenProgress) => void,
+): Promise<Updated> {
   const prompt = await promptFor('atlas.mindmap', store);
-  const body = ['```json', JSON.stringify(input, null, 1), '```'].join('\n');
+  const body = ['```json', visibleInput(input), '```'].join('\n');
   const messages = [
     { role: 'system' as const, content: prompt.text },
     { role: 'user' as const, content: `${UPDATE_CONTRACT}\n\n## 输入\n\n${body}` },
   ];
-  const raw = extractJson(await chat(model, messages, signal)) as { reply?: unknown; doc?: unknown };
+  const label = '对照笔记修改导图（改图只走一轮，输出核对后给你看差异）';
+  onProgress?.({ label, chars: 0, thinking: 0 });
+  const raw = extractJson(await chat(model, messages, signal, 8192, (p) => onProgress?.({ label, chars: p.text.length, thinking: p.thinking }), 'atlas.mindmap.update')) as { reply?: unknown; doc?: unknown };
   const reply = typeof raw.reply === 'string' && raw.reply.trim() ? raw.reply.trim() : '';
   if (!raw.doc) {
     if (!reply) throw new ModelError('模型既没有回答，也没有给出修改。');

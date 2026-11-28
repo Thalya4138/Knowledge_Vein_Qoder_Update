@@ -1,13 +1,13 @@
 const DB_NAME = 'vein-workspaces';
-const DB_VERSION = 1;
+const DB_VERSION = 3;
 
-export type StoreName = 'workspaces' | 'handles' | 'files';
+export type StoreName = 'workspaces' | 'handles' | 'files' | 'tasks' | 'scanIndex';
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
-      for (const name of ['workspaces', 'handles', 'files']) {
+      for (const name of ['workspaces', 'handles', 'files', 'tasks', 'scanIndex']) {
         if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name, { keyPath: 'id' });
       }
     };

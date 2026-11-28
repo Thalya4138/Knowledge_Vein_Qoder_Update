@@ -10,6 +10,13 @@
       "output": "讲解正文 + 命中位置列表（位置只来自检索，模型不得生成位置）",
       "status": "已接入（BYOK）；无 key 时为示例模式"
     },
+    "workspace.scan-toc": {
+      "where": "学习工作台 · 扫描版 PDF 问答的前置步骤（程序调用）",
+      "prompt": "SCAN_TOC.md",
+      "input": "扫描版书籍最前面的若干页书页图（按书顺序编号）",
+      "output": "目录 JSON（entries 按出现顺序 + bodyStart 正文第一页的印刷页码与图片编号）→ 程序建「节 → 页码」表并缓存",
+      "status": "已接入（BYOK）；无 key 时扫描版 PDF 的问答如实提示需接入看图模型"
+    },
     "workspace.organize": {
       "where": "学习工作台 · 悬浮对话框「整理」：接收资料、拟整理方案与讲义目录",
       "prompt": "WORKSPACE_ORGANIZE.md（设计依据 RESOURCE_DISCOVERY.md + NOTE_GENERATION.md §3.6）",

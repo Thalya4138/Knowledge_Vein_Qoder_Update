@@ -65,6 +65,12 @@ describe('assemblePage：程序生成整页，模型只写核心', () => {
     expect(html).toContain('max-width:880px');
     expect(html).toContain('prefers-reduced-motion:reduce');
   });
+  it('宽屏锁单屏：整页不滚动、右栏内部滚动、画布内图缩进', () => {
+    expect(html).toContain('min-width:881px');
+    expect(html).toContain('html,body{height:100%;overflow:hidden}');
+    expect(html).toContain('.v-side{overflow-y:auto');
+    expect(html).toContain('#v-stage canvas,#v-stage img{max-width:100%;max-height:100%;object-fit:contain}');
+  });
   it('标题与正文里的 HTML 被转义，进不了页面结构', () => {
     const evil = assemblePage({ ...plan, title: '<script>x</script>', explain: ['<img onerror=alert(1)>'] }, capOf('GeoGebra')!, CORE, 'zh');
     expect(evil).not.toContain('<script>x</script>');

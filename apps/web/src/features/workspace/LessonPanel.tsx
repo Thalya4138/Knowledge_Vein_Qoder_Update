@@ -1,23 +1,36 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { beginTask, useTask } from '../../app/taskStore';
 import { Icon } from '../../ui/Icon';
 import { usePrefs, useT } from '../../ui/prefs';
 import type { ModelConfig } from '../../ui/prefs';
 import { readText } from '../../store/open';
 import type { Workspace, WorkspaceStore } from '../../store/types';
+import { readScanAttachment, type Attachment } from '../connection/exploreAi';
 import { ChangePreview } from './ChangePreview';
 import type { ChangeSet } from './changes';
 import { discoverResources, generateLesson, lessonChanges, loadManifest, type Discovery, type ResourceCandidate } from './deskLesson';
-import type { OrganizeLesson } from './deskOrganize';
+import { urlsToAttachments, type OrganizeLesson, type ScanRef } from './deskOrganize';
+
+/** 讲义生成任务的结果（挂在后台任务仓库，切路由回来还能恢复草稿与预览差异） */
+interface LessonGenResult {
+  markdown: string;
+  sample: boolean;
+  status: 'ok' | 'insufficient' | 'needs-scope';
+  unresolved: string[];
+  changes: ChangeSet | null;
+}
 
 /**
  * 步骤 2 的面板：选一节（来自整理方案的目录）→ 找资源（候选资源卡，采纳由你勾选）→ 生成教材体讲义 → 预览落盘。
  * 资源只引用不复制；候选 status=candidate，登记进 resources/manifest.json。无 key 时讲义与候选都标注「示例」。
+ * scans：整理步骤带出的扫描件句柄——生成时每节按方案里报的页区间（pages[i]）直接附教材书页图。
  */
 export function DeskLesson({
   model,
   store,
   ws,
   lessons,
+  scans,
   onWorkspace,
   onStatus,
 }: {
@@ -25,6 +38,7 @@ export function DeskLesson({
   store: WorkspaceStore | null;
   ws: Workspace;
   lessons: OrganizeLesson[];
+  scans?: ScanRef[];
   onWorkspace?: (w: Workspace) => void;
   onStatus: (s: string) => void;
 }) {
@@ -35,10 +49,18 @@ export function DeskLesson({
   const [manualSections, setManualSections] = useState('');
   const [discovery, setDiscovery] = useState<Discovery | null>(null);
   const [adopted, setAdopted] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState<'find' | 'gen' | null>(null);
-  const [progress, setProgress] = useState('');
-  const [preview, setPreview] = useState<ChangeSet | null>(null);
-  const [genSample, setGenSample] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const genTask = useTask(`lesson:${ws.id}`);
+  const genResult = genTask?.status === 'done' ? (genTask.result as LessonGenResult) : null;
+  const generating = genTask?.status === 'running';
+  const [lastDraft, setLastDraft] = useState<string | null>(() => (genResult?.status === 'ok' ? genResult.markdown : null));
+  const [genSample, setGenSample] = useState<boolean>(() => genResult?.sample ?? false);
+  const [preview, setPreview] = useState<ChangeSet | null>(() => genResult?.changes ?? null);
+  const [refine, setRefine] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [url, setUrl] = useState('');
+  const [attaching, setAttaching] = useState(false);
 
   const lesson: OrganizeLesson = useMemo(() => {
     if (lessons.length) return lessons[Math.min(idx, lessons.length - 1)]!;
@@ -52,8 +74,8 @@ export function DeskLesson({
   );
 
   const find = async () => {
-    if (busy) return;
-    setBusy('find');
+    if (finding || generating) return;
+    setFinding(true);
     setDiscovery(null);
     setAdopted(new Set());
     try {
@@ -62,31 +84,69 @@ export function DeskLesson({
     } catch (e) {
       onStatus((e as Error).message);
     }
-    setBusy(null);
+    setFinding(false);
   };
 
   const generate = async () => {
-    if (busy || !store) return;
-    setBusy('gen');
-    setProgress('');
+    if (finding || generating || attaching || !store) return;
+    const asked = refine.trim();
+    const task = beginTask(`lesson:${ws.id}`, 'workspace', lesson.title);
     try {
       const existing = await readText(store, lesson.file);
-      const draft = await generateLesson(model, ws, lesson, adoptedCandidates, existing, undefined, (done, total, section) =>
-        setProgress(section ? tr(`正在写第 ${done + 1}/${total} 节：${section}`, `Writing section ${done + 1}/${total}: ${section}`) : ''),
+      const draft = await generateLesson(
+        model,
+        ws,
+        lesson,
+        adoptedCandidates,
+        existing !== null ? existing : lastDraft,
+        task.signal,
+        (done, total, section, delta) =>
+          task.progress({
+            label: section ? tr(`正在写第 ${done + 1}/${total} 节：${section}`, `Writing section ${done + 1}/${total}: ${section}`) : '',
+            chars: delta?.chars ?? 0,
+          }),
+        scans?.length ? scans : undefined,
+        asked || undefined,
+        attachments.length ? attachments : undefined,
       );
       setGenSample(draft.sample);
       if (draft.status !== 'ok') {
+        task.done({ markdown: draft.markdown, sample: draft.sample, status: draft.status, unresolved: draft.unresolved, changes: null });
         onStatus(draft.unresolved.join('；') || tr('模型认为资料不足，没有写讲义。', 'The model found the material insufficient.'));
-        setBusy(null);
         return;
       }
+      setLastDraft(draft.markdown);
+      setRefine('');
       const manifest = await loadManifest(store);
-      setPreview(lessonChanges(lesson.file, draft.markdown, existing !== null, manifest, adoptedCandidates, ws.id));
+      const changes = lessonChanges(lesson.file, draft.markdown, existing !== null, manifest, adoptedCandidates, ws.id);
+      task.done({ markdown: draft.markdown, sample: draft.sample, status: draft.status, unresolved: draft.unresolved, changes });
+      setPreview(changes);
     } catch (e) {
-      onStatus((e as Error).message);
+      if ((e as Error).name !== 'AbortError') {
+        task.fail((e as Error).message);
+        onStatus((e as Error).message);
+      }
     }
-    setProgress('');
-    setBusy(null);
+  };
+
+  const addFiles = async (e: ChangeEvent<HTMLInputElement>) => {
+    const picked = [...(e.target.files ?? [])];
+    e.target.value = '';
+    if (!picked.length) return;
+    setAttaching(true);
+    const read = await Promise.all(picked.map((f) => readScanAttachment(f)));
+    setAttachments((a) => [...a, ...read]);
+    setAttaching(false);
+  };
+
+  const addUrl = async () => {
+    const u = url.trim();
+    if (!u) return;
+    setUrl('');
+    setAttaching(true);
+    const [att] = await urlsToAttachments([u]);
+    setAttachments((a) => [...a, att!]);
+    setAttaching(false);
   };
 
   return (
@@ -118,17 +178,86 @@ export function DeskLesson({
       )}
 
       <div className="desk-attach">
-        <button type="button" className="btn quiet" onClick={() => void find()} disabled={busy !== null}>
-          <Icon name="link" />
-          {busy === 'find' ? tr('正在找资源…', 'Finding resources…') : tr('找资源', 'Find resources')}
+        <button type="button" className="btn quiet" onClick={() => fileInput.current?.click()} disabled={attaching || finding || generating}>
+          <Icon name="plus" />
+          {tr('添加资料', 'Add material')}
         </button>
-        <button type="button" className="btn primary" onClick={() => void generate()} disabled={busy !== null || !store}>
-          <Icon name="doc" />
-          {busy === 'gen' ? tr('正在写讲义…', 'Writing lesson…') : tr('生成讲义', 'Generate lesson')}
+        <input ref={fileInput} type="file" hidden multiple onChange={(e) => void addFiles(e)} />
+        <input
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder={tr('或粘贴网页地址', 'or paste a web URL')}
+          autoComplete="off"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void addUrl();
+            }
+          }}
+        />
+        <button type="button" className="btn quiet" onClick={() => void addUrl()} disabled={attaching || finding || generating || !url.trim()}>
+          {tr('读取', 'Fetch')}
         </button>
       </div>
 
-      {busy === 'gen' && progress && <p className="answer-foot" role="status">{progress}</p>}
+      {attachments.length > 0 && (
+        <div className="desk-chips">
+          {attachments.map((a, i) => (
+            <span className="desk-chip" key={i}>
+              {a.name}
+              {a.kind === 'pdfscan' && <em className="hit-sep"> {tr('（扫描版）', '(scan)')}</em>}
+              <button type="button" onClick={() => setAttachments((all) => all.filter((_, j) => j !== i))} aria-label={tr('移除', 'Remove')}>
+                <Icon name="close" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {attachments.length > 0 && (
+        <p className="answer-foot">{tr('这些资料作为讲义来源随每节请求发出（正文 / 网页 / 截图）；扫描版 PDF 需先经「整理」带出页区间。', 'These materials are sent per section as lesson sources (text / web / images); a scanned PDF needs the organize step to carry its page images.')}</p>
+      )}
+
+      <div className="desk-attach">
+        <button type="button" className="btn quiet" onClick={() => void find()} disabled={finding || generating}>
+          <Icon name="link" />
+          {finding ? tr('正在找资源…', 'Finding resources…') : tr('找资源', 'Find resources')}
+        </button>
+        <button type="button" className="btn primary" onClick={() => void generate()} disabled={finding || generating || !store}>
+          <Icon name="doc" />
+          {generating ? tr('正在写讲义…', 'Writing lesson…') : lastDraft && refine.trim() ? tr('按补充重写', 'Rewrite with my note') : tr('生成讲义', 'Generate lesson')}
+        </button>
+      </div>
+
+      {lastDraft && !generating && (
+        <>
+          <input
+            value={refine}
+            onChange={(e) => setRefine(e.target.value)}
+            placeholder={tr('补充指令（续轮）：例如「第 2 节例题换成教材原题，推导补全」；重写结果先在预览里对比', 'Follow-up note, e.g. “swap section 2’s exercise for the textbook’s; complete the derivation”. The rewrite shows in the preview diff first.')}
+            autoComplete="off"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void generate();
+              }
+            }}
+          />
+          <p className="answer-foot">{tr('续轮重写：以刚才这一稿为底（已落盘的文件不改），只按补充指令调整；教材书页仍按方案里的页区间自动附带。', 'Refinement rewrites on top of the last draft (written files stay untouched) and keeps carrying the textbook page images.')}</p>
+        </>
+      )}
+
+      {model && scans && scans.length > 0 && (
+        <p className="answer-foot">{tr('已带扫描件教材：生成时每节按整理方案里报的页区间发对应书页图（出处页码为 PDF 页码）。', 'Scan attachments carried over: each section sends its textbook page images for the page ranges reported in the organize plan (PDF page numbers).')}</p>
+      )}
+
+      {generating && genTask?.progress?.label && (
+        <p className="answer-foot" role="status">
+          {genTask.progress.label}
+          {genTask.progress.chars > 0 ? `，已写 ${genTask.progress.chars} 字` : ''}
+          {genTask.backgrounded ? ` · ${tr('切到后台仍在继续', 'still running in background')}` : ''}
+        </p>
+      )}
 
       {discovery && (
         <div className="dock-answer">

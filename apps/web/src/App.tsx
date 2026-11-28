@@ -110,6 +110,8 @@ export default function App() {
   const { pathname, search } = useLocation();
   const space = spaceForPath(pathname);
   const currentWorkspace = new URLSearchParams(search).get('ws');
+  // 封面/页眉链接不再丢掉当前工作区：切到首页再回来，还停在原工作区（整理任务按 ws.id 挂仓库，丢了就找不到）
+  const wsQuery = currentWorkspace ? `?ws=${encodeURIComponent(currentWorkspace)}` : '';
   const { lang } = usePrefs();
   const t = useT();
 
@@ -122,7 +124,7 @@ export default function App() {
       </a>
       <header className="topbar">
         <div className="topbar-context">
-          <Link to="/" className="topbar-brand" aria-label={t('知脉 Vein 封面', 'Vein — cover')} viewTransition>
+          <Link to={`/${wsQuery}`} className="topbar-brand" aria-label={t('知脉 Vein 封面', 'Vein — cover')} viewTransition>
             <Wordmark size="small" />
           </Link>
           <WorkspaceSwitcher />

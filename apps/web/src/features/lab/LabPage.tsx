@@ -567,6 +567,7 @@ export function LabPage() {
 
       {generating && asked && (ws.kind === 'ready' || ws.kind === 'error') && (
         <GenPanel
+          id={wsId}
           q={asked}
           requested={toolParam}
           runId={runParam}
