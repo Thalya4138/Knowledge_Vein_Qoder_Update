@@ -542,6 +542,9 @@ function Explorer({ workspace, onWorkspace }: { workspace: Workspace; onWorkspac
       {history && (
         <aside className="cx-history" aria-label={tr('对话历史', 'Conversation history')}>
           <p className="cx-history-head">{tr('对话历史', 'History')} <span>{tr('存在这个工作区的 .vein/explore/', 'saved in this workspace’s .vein/explore/')}</span></p>
+          <button type="button" className="cx-history-close" aria-label={tr('关闭对话历史', 'Close conversation history')} onClick={() => setHistory(false)}>
+            <Icon name="close" />
+          </button>
           {threads.length === 0 && <p className="cx-quiet">{tr('还没有对话。', 'No conversations yet.')}</p>}
           <ul>
             {threads.map((t) => (

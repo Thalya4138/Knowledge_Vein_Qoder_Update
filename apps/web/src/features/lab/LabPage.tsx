@@ -385,6 +385,9 @@ export function LabPage() {
       <p className="lab-history-head">
         {tr('会话历史', 'History')} <span>{tr('存在这个工作区的 ', 'saved in this workspace’s ')}{LAB_HISTORY_PATH}</span>
       </p>
+      <button type="button" className="lab-history-close" aria-label={tr('关闭会话历史', 'Close session history')} onClick={() => setHistoryOpen(false)}>
+        <Icon name="close" />
+      </button>
       {history.length === 0 && <p className="lab-caption">{tr('还没有会话：问一句，或从导图主题打开一张实验。', 'No sessions yet: ask something, or open a lab page from a map topic.')}</p>}
       <ul>
         {history.map((t) => (

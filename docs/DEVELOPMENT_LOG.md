@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-11-29 · QoderWang2 · 历史面板右上角关闭按钮
+
+**用户指令**：「一个小bug修一下就是‘历史’按钮按下之后，历史记录展开，但是覆盖住了按钮无法再次按下按钮收起，在展开页面右上角加一个×好关掉」。
+
+**范围**：只修关联探索与可视化实验室的历史面板关闭入口；不改历史数据、层级或原切换逻辑，不提交、不推送、不部署、零新依赖。
+
+**复现与改法**：新增 `scripts/e2e-history-close.mjs`，用无头 Chrome 在 1366×800 与 420×800 下走 `/connection?ws=linear-algebra`、`/lab?ws=linear-algebra`。修复前四个场景均无关闭按钮；`elementFromPoint` 确认关联探索桌面/窄屏、实验室桌面的原历史按钮中心被面板命中，实验室窄屏原按钮仍可点。两处面板各加真实 `<button type="button">`，复用 `Icon name="close"`，提供中英文 `aria-label`，点击后关闭面板；标题预留右侧空间，× 定位在面板右上角并保留全局焦点样式。
+
+**验证**：
+- 回归脚本先红后绿；最终四场景共 17 项检查全过：按钮位于面板右上角 24px 内、可被真实鼠标点击、点击后面板消失、原按钮 `aria-expanded=false`、控制台无应用级错误。
+- 展开态截图：`docs/evidence/history-overlay-{connection,lab}-{1366,420}.png`；关闭后截图：`docs/evidence/history-close-{connection,lab}-{1366,420}.png`。
+- `npm run verify:content && npm run typecheck && npm run test && npm run build` 全过；**460 passed / 47 files**；构建仅有既有大 chunk 警告。
+
+**已知缺陷 / 下一步**：本轮改动仍在工作区，未提交、未推送、未部署；公网版本尚未包含此修复。
+
+---
+
 ## 2026-11-29 · QoderWang2 · main 更新部署回填
 
 **用户指令**：「帮我把main的更新部署」。核对发现 `main` 的 `770d7c8` 不含已上线的资源抽屉修复 `453131a`，用户选择「带上修复再部署」。

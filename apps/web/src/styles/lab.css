@@ -278,7 +278,29 @@
 }
 
 .lab-history-head {
+  padding-right: var(--s-32);
   font-weight: 600;
+}
+
+.lab-history-close {
+  position: absolute;
+  top: var(--s-8);
+  right: var(--s-8);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-inner);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.lab-history-close:hover {
+  background: var(--fill-strong);
+  color: var(--ink);
 }
 
 .lab-history-head span {

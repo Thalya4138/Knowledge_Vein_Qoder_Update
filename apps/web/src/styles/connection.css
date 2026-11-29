@@ -755,7 +755,29 @@ g.xedge.st-rejected .xe-line { stroke-dasharray: 2 6; }
 }
 
 .cx-history-head {
+  padding-right: var(--s-32);
   font-weight: 600;
+}
+
+.cx-history-close {
+  position: absolute;
+  top: var(--s-8);
+  right: var(--s-8);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-inner);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.cx-history-close:hover {
+  background: var(--fill-strong);
+  color: var(--ink);
 }
 
 .cx-history-head span {
