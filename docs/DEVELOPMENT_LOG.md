@@ -19,7 +19,11 @@
 - `node scripts/e2e-resource-download.mjs` 9/9、`node scripts/e2e-fix87.mjs` 12/12，讲义新标签页与资源抽屉既有交互未回归。
 - `npm run verify:content && npm run typecheck && npm run test && npm run build` 全过；**460 passed / 47 files**；构建仅有既有大 chunk 警告。
 
-**状态**：修复与本地验收完成；安全审查、提交与公网部署进度见 `HANDOFF.md` #121/#122。
+**提交与推送**：`task/R3-QoderWang2-source-preview` 提交 `0bf03c9`；推送前 L3 深度安全审查 0 findings；任务分支已推送。按项目规则未 push `main`。
+
+**公网部署与验收**：个人版公网 action `b5995065` 发布后 `published:true`、`readiness:publication_completed`。线上入口 `index-Ce_V9xlY.js`、`NoteReader-CzsvqAMj.js` 与 `NoteReader-aPaZwBuB.css` 的 SHA-256 均与本地构建一致；根路径及 `/workspace`、`/lab`、`/connection`、`/atlas`、`/guide` 六入口匿名请求均 200。`node scripts/e2e-pdf-preview.mjs --production` 4/4：桌面渲染第 2 页、无下载、420px 窄屏无横向溢出、控制台无应用级错误；生产截图已回填同两名文件。
+
+**状态**：已提交、已推送任务分支，个人版公网已发布并完成生产回归。
 
 ---
 
