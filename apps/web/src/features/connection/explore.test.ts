@@ -181,6 +181,12 @@ describe('示例（金样例）', () => {
     expect(fixed.fixed).toBe(2);
     expect(renderMd(fixed.text)).not.toContain('katex-error');
   });
+
+  it('单行 $$…$$ 带 \\tag：提升为独立公式渲染，不再报错显示红字源码', () => {
+    const html = renderMd('$$\\oint_S \\boldsymbol{E}\\cdot \\mathrm{d}\\boldsymbol{S}=\\frac{q_{\\text{内}}}{\\varepsilon_0},\\tag{1-25}$$');
+    expect(html).toContain('katex-display');
+    expect(html).not.toContain('katex-error');
+  });
 });
 
 describe('拆分模型输出', () => {
@@ -412,7 +418,7 @@ describe('喂给模型的材料', () => {
         { kind: 'image', name: 'a.png', mediaType: 'image/png', data: 'AAAA', url: '' },
         { kind: 'pdf', name: '讲义.pdf', pages: ['第一页', '第二页'], total: 2 },
       ],
-      { nodes: [], relations: [], spans: [], files: 0, pdfs: 0 },
+      { nodes: [], relations: [], spans: [], files: 0, pdfs: 0, scanned: [], scanBooks: [] },
       [{ ask: '是同一个问题吗', result: r }],
       '## 这一次要写的',
     );
@@ -443,7 +449,7 @@ describe('喂给模型的材料', () => {
         { kind: 'text', name: 'b.txt', text: big, cut: false },
         { kind: 'text', name: 'c.txt', text: big, cut: false },
       ],
-      { nodes: [], relations: [], spans: [], files: 0, pdfs: 0 },
+      { nodes: [], relations: [], spans: [], files: 0, pdfs: 0, scanned: [], scanBooks: [] },
       [],
       '## 这一次要写的',
     );

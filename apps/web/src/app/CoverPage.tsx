@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Wordmark } from '../ui/brand/Wordmark';
 import { Icon } from '../ui/Icon';
 import { Terrain } from '../ui/cover/Terrain';
@@ -21,6 +21,9 @@ export function CoverPage() {
   const { lang } = usePrefs();
   const en = lang === 'en';
   const tour = useTour();
+  const [params] = useSearchParams();
+  const ws = params.get('ws');
+  const wsQuery = ws ? `?ws=${encodeURIComponent(ws)}` : '';
   return (
     <div className="cover">
       <Terrain />
@@ -43,7 +46,7 @@ export function CoverPage() {
         )}
         <nav className="entries" aria-label={en ? 'The four spaces' : '四个工作空间'}>
           {SPACES.map((s) => (
-            <Link key={s.key} to={s.path} className="key entry-key" data-space={s.key} viewTransition>
+            <Link key={s.key} to={`${s.path}${wsQuery}`} className="key entry-key" data-space={s.key} viewTransition>
               <span className="entry-name">{spaceText(s, lang).name}</span>
               <span className="entry-line">{spaceText(s, lang).line}</span>
               <Specimen name={ENTRY_PLATE[s.key].name} pigment={s.key} tilt={ENTRY_PLATE[s.key].tilt} size={76} className="entry-specimen" />

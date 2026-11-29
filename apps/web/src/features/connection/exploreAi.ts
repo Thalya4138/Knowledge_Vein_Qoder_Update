@@ -6,7 +6,8 @@ import type { ModelConfig } from '../../ui/prefs';
 import { splitNote, type NoteSpan } from '../atlas/mindGen';
 import type { GraphLike } from '../atlas/mindDoc';
 import { checkResult, MODES, parseOutput, REL_NAME, leadParagraph, type ExploreResult, type Issue, type ModeId } from './explore';
-import { pdfText } from './pdf';
+import { isScan, pdfText } from './pdf';
+import { indexedBranchPages } from './pdfPages';
 
 /**
  * 关联探索的模型调用。
@@ -24,7 +25,9 @@ export type Attachment =
   | { kind: 'pdf'; name: string; pages: string[]; total: number }
   | { kind: 'image'; name: string; mediaType: string; data: string; url: string }
   | { kind: 'url'; name: string; text: string | null; note?: string }
-  | { kind: 'binary'; name: string; note: string };
+  | { kind: 'binary'; name: string; note: string }
+  /** 扫描版 PDF（没有文字层）：整理面板会把它逐页渲染成图发给模型，见 deskOrganize */
+  | { kind: 'pdfscan'; name: string; file: File };
 
 const TEXT_EXT = /\.(md|markdown|txt|tex|csv|tsv|json|ya?ml|py|m|c|h|cpp|hpp|js|ts|java|rs|go|html?)$/i;
 const FILE_BUDGET = 16_000;
@@ -48,7 +51,7 @@ export async function readAttachment(file: File): Promise<Attachment> {
   if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
     try {
       const { pages, total } = await pdfText(file);
-      if (!pages.some((p) => p.trim())) return { kind: 'binary', name: file.name, note: '这份 PDF 没有文字层（多半是扫描件），读不出正文。可以截图发送需要的页。' };
+      if (isScan(pages)) return { kind: 'binary', name: file.name, note: '这份 PDF 没有文字层（多半是扫描件），读不出正文。可以截图发送需要的页。' };
       return { kind: 'pdf', name: file.name, pages, total };
     } catch {
       return { kind: 'binary', name: file.name, note: '这份 PDF 打不开（可能加密或已损坏）。' };
@@ -61,6 +64,22 @@ export async function readAttachment(file: File): Promise<Attachment> {
   return { kind: 'binary', name: file.name, note: '这种文件读不了正文，模型只会看到文件名。Word 可以先另存为 PDF。' };
 }
 
+/**
+ * 整理面板读附件：按统一判定 isScan（含 ≥50 字的页不足 5%）分路——有文字层的照旧抽正文；
+ * 扫描件标记为 pdfscan，交给 deskOrganize 逐页渲染成图发给模型（readAttachment 只在关联探索用，那里不渲染书页）。
+ */
+export async function readScanAttachment(file: File): Promise<Attachment> {
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+    try {
+      const { pages, total } = await pdfText(file);
+      if (isScan(pages)) return { kind: 'pdfscan', name: file.name, file };
+      return { kind: 'pdf', name: file.name, pages, total };
+    } catch {
+      return { kind: 'binary', name: file.name, note: '这份 PDF 打不开（可能加密或已损坏）。' };
+    }
+  }
+  return readAttachment(file);
+}
 /** 尽力读网页正文。多数网站不允许别的网页跨站读取，读不到时如实告诉用户。 */
 export async function readUrl(url: string, signal?: AbortSignal): Promise<Attachment> {
   try {
@@ -99,7 +118,7 @@ export function terms(text: string): Set<string> {
   return out;
 }
 
-const STOP = new Set(['什么', '怎么', '为什么', '是不', '不是', '一个', '这个', '那个', '他们', '它们', '之间', '关系', '联系', '问题', '可以', '如何', '还是', '是同', '同一', '到底', '研究', '层次']);
+export const STOP = new Set(['什么', '怎么', '为什么', '是不', '不是', '一个', '这个', '那个', '他们', '它们', '之间', '关系', '联系', '问题', '可以', '如何', '还是', '是同', '同一', '到底', '研究', '层次']);
 
 export function rankSpans(spans: NoteSpan[], query: string, budget = CONTEXT_BUDGET): NoteSpan[] {
   const q = [...terms(query)].filter((t) => !STOP.has(t));
@@ -130,12 +149,18 @@ export interface ExploreContext {
   spans: NoteSpan[];
   files: number;
   pdfs: number;
+  /** 没有文字层的扫描版 PDF（正文检索读不出东西，走「目录定位 → 按页发图」） */
+  scanned: string[];
+  /** 同 scanned，但带「书名:大小」匹配键：学习工作台读整书记下页码后，这里按键查回页码、渲染书页附图 */
+  scanBooks: { path: string; name: string; size: number; key: string }[];
 }
 
 export async function gatherContext(store: WorkspaceStore, graph: GraphLike | null, query: string, extra: NoteSpan[] = []): Promise<ExploreContext> {
   const entries = (await store.list('')).filter((e) => !SKIP.test(e.path));
   const spans: NoteSpan[] = [...extra];
   let pdfs = 0;
+  const scanned: string[] = [];
+  const scanBooks: ExploreContext['scanBooks'] = [];
   for (const e of entries.filter((x) => NOTE_FILE.test(x.path)).slice(0, 200)) {
     const text = await readText(store, e.path);
     if (text) spans.push(...splitNote(e.path, text));
@@ -144,6 +169,10 @@ export async function gatherContext(store: WorkspaceStore, graph: GraphLike | nu
   for (const e of entries.filter((x) => PDF_FILE.test(x.path)).slice(0, 12)) {
     try {
       const { pages } = await pdfText(await store.read(e.path), `${e.path}:${e.hash || e.size}`, 80);
+      if (isScan(pages)) {
+        scanned.push(e.path);
+        scanBooks.push({ path: e.path, name: e.path.split('/').pop() ?? e.path, size: e.size, key: `${e.path}:${e.hash || e.size}` });
+      }
       spans.push(...pdfSpans(e.path, pages));
       pdfs += 1;
     } catch {
@@ -160,7 +189,7 @@ export async function gatherContext(store: WorkspaceStore, graph: GraphLike | nu
     .filter((r) => r.status === 'accepted' && (hit.has(r.from) || hit.has(r.to)))
     .slice(0, 12)
     .map(({ from, to, type, explanation }) => ({ from, to, type, explanation }));
-  return { nodes, relations, spans: ranked, files: entries.length, pdfs };
+  return { nodes, relations, spans: ranked, files: entries.length, pdfs, scanned, scanBooks };
 }
 
 /* ---------- 拼消息 ---------- */
@@ -323,6 +352,10 @@ export interface Progress {
   step: number;
   total: number;
   label: string;
+  /** 当前这一步已写出的正文字数（流式进度） */
+  chars?: number;
+  /** 当前这一步模型已思考的字数 */
+  thinking?: number;
 }
 
 /** 从目录小节里取出各项；取不到返回空数组 */
@@ -338,6 +371,28 @@ export function parseToc(note: string): { opening: string; items: string[] } {
     .map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)、])\s*/, '').trim())
     .filter((l) => l && !/^>/.test(l));
   return { opening, items };
+}
+
+/** 从工作区里的扫描版 PDF 里，按查询查回页码索引、渲染命中书页图；没命中/渲染失败返回 null，调用方照旧走纯文字 */
+async function scanBookPages(
+  store: WorkspaceStore,
+  books: ExploreContext['scanBooks'],
+  query: string,
+): Promise<{ text: string; pages: ContentPart[] } | null> {
+  for (const b of books) {
+    try {
+      const hit = await indexedBranchPages(store, b.path, b.key, { name: b.name, size: b.size }, query);
+      if (hit) {
+        return {
+          text: `## 教材书页\n《${hit.name}》第 ${hit.from}–${hit.to} 页（按页码索引定位，图随消息发出；引用教材就用这些真实页码，不换算印刷页码、不编造页码）。\n`,
+          pages: hit.pages,
+        };
+      }
+    } catch {
+      /* 这本书的书页渲染不出来就不发图，纯文字照常 */
+    }
+  }
+  return null;
 }
 
 export async function explore(
@@ -356,9 +411,44 @@ export async function explore(
   const query = [ask, ...files.map((f) => (f.kind === 'text' ? f.text.slice(0, 400) : f.kind === 'pdf' ? f.pages.slice(0, 2).join(' ').slice(0, 400) : f.name)), ...prior.map((p) => p.result.title)].join(' ');
   onProgress?.({ step: 0, total: 1, label: '读工作区里相关的笔记与资料' });
   const [prompt, ctx] = await Promise.all([promptFor(slot, store), gatherContext(store, graph, query, extra)]);
+  const scanParts = await scanBookPages(store, ctx.scanBooks, query);
   const system = { role: 'system' as const, content: prompt.text };
-  const call = (stage: string, written?: string) =>
-    chat(model, [system, { role: 'user', content: buildUserContent(mode, ask, files, ctx, prior, written ? `## 已经写好的部分\n${written}\n\n${stage}` : stage) }], signal, 8192);
+  // 流式进度限流：一个 token 一次 setState 太重，每 300ms 或步变化时才通知
+  let last = 0;
+  const cur: Progress = { step: 1, total: 1, label: '' };
+  const report = (force = false) => {
+    if (!onProgress) return;
+    if (!force && Date.now() - last < 300) return;
+    last = Date.now();
+    onProgress(cur);
+  };
+  let first = true;
+  const call = (stage: string, written?: string, stepName = 'connection.explore') =>
+    chat(
+      model,
+      [
+        system,
+        {
+          role: 'user',
+          content: (() => {
+            const base = buildUserContent(mode, ask, files, ctx, prior, written ? `## 已经写好的部分\n${written}\n\n${stage}` : stage);
+            if (!first) return base;
+            first = false;
+            if (!scanParts) return base;
+            const head = base[0] as { type: 'text'; text: string };
+            return [{ type: 'text', text: `${head.text}\n\n${scanParts.text}` }, ...base.slice(1), ...scanParts.pages];
+          })(),
+        },
+      ],
+      signal,
+      8192,
+      (p) => {
+        cur.chars = p.text.length;
+        cur.thinking = p.thinking;
+        report();
+      },
+      stepName,
+    );
   const checkCtx = { mode, nodeIds: new Set(ctx.nodes.map((n) => n.id)), anchors: new Set(ctx.spans.map((s) => s.anchor)) };
   const done = (out: { note: string; graph: unknown; title: string }, calls: number): Explored => {
     const { result, issues } = checkResult(out, checkCtx);
@@ -367,14 +457,20 @@ export async function explore(
 
   // 碎片串联与追问：一次写完
   if (mode === 'fragments' || prior.length) {
-    onProgress?.({ step: 1, total: 1, label: prior.length ? '写追问的回答' : '写讲解与关联图' });
-    return done(parseOutput(await call(prior.length ? STAGE_FOLLOW : STAGE_SINGLE)), 1);
+    cur.step = 1;
+    cur.total = 1;
+    cur.label = prior.length ? '写追问的回答' : '写讲解与关联图';
+    report(true);
+    return done(parseOutput(await call(prior.length ? STAGE_FOLLOW : STAGE_SINGLE, undefined, `connection.explore.${mode}.single`)), 1);
   }
 
   // 学科元思考、跨学科并联：开头与目录 → 逐节 → 收尾
   const meta = mode === 'meta';
-  onProgress?.({ step: 1, total: 3, label: meta ? '找这门学科的对象与动作，拟出目录' : '找交汇点，拟出可分叉的探索路径' });
-  const outline = parseOutput(await call(meta ? STAGE_OUTLINE_META : STAGE_OUTLINE));
+  cur.step = 1;
+  cur.total = 3;
+  cur.label = meta ? '找这门学科的对象与动作，拟出目录' : '找交汇点，拟出可分叉的探索路径';
+  report(true);
+  const outline = parseOutput(await call(meta ? STAGE_OUTLINE_META : STAGE_OUTLINE, undefined, `connection.explore.${mode}.outline`));
   const { opening, items } = parseToc(outline.note);
   if (!items.length) return done(outline, 1);
   const total = items.length + 2;
@@ -382,17 +478,23 @@ export async function explore(
   const sections: string[] = [];
   const toc = `## 目录\n${items.map((i) => `- ${i}`).join('\n')}`;
   for (let k = 0; k < items.length; k += 1) {
-    onProgress?.({ step: k + 2, total, label: `写第 ${k + 1}/${items.length} 节：${items[k]!.split(/[｜|]/)[0]}` });
+    cur.step = k + 2;
+    cur.total = total;
+    cur.label = `写第 ${k + 1}/${items.length} 节：${items[k]!.split(/[｜|]/)[0]}`;
+    report(true);
     const tableNo = 1 + (sections.join('\n').match(/\[!table\]/g)?.length ?? 0);
     const written = [opening, toc, ...digestSections(sections), nodeTable(graphs)].filter(Boolean).join('\n\n');
-    const out = parseOutput(await call(stageSection(k + 1, items.length, items[k]!, tableNo, meta ? 'web' : 'cross'), written));
+    const out = parseOutput(await call(stageSection(k + 1, items.length, items[k]!, tableNo, meta ? 'web' : 'cross'), written, `connection.explore.${mode}.section${k + 1}`));
     // 模型偶尔会重复一级标题：只要从二级标题开始的部分
     const body = out.note.replace(/^#\s+.+\n/, '').trim();
     sections.push(body);
     if (out.graph) graphs.push(out.graph);
   }
-  onProgress?.({ step: total, total, label: '写收尾' });
-  const closing = parseOutput(await call(meta ? STAGE_CLOSING : STAGE_CLOSING_CROSS, [opening, ...digestSections(sections)].join('\n\n')));
+  cur.step = total;
+  cur.total = total;
+  cur.label = '写收尾';
+  report(true);
+  const closing = parseOutput(await call(meta ? STAGE_CLOSING : STAGE_CLOSING_CROSS, [opening, ...digestSections(sections)].join('\n\n'), `connection.explore.${mode}.closing`));
   if (closing.graph) graphs.push(closing.graph);
   const merged = { nodes: graphs.flatMap((g) => ((g as { nodes?: unknown[] })?.nodes ?? [])), edges: graphs.flatMap((g) => ((g as { edges?: unknown[] })?.edges ?? [])) };
   const note = [opening, ...sections, closing.note.replace(/^#\s+.+\n/, '').trim()].join('\n\n') + '\n';

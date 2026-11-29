@@ -5,6 +5,518 @@
 
 ---
 
+## 2026-11-29 · QoderPeng1 · 二十三轮：修复生成讲义公式溢出＋现场生成可视化单屏自适应（已完成）
+
+**用户指令（H）**：①「公式渲染有问题，修」——截图是学习工作台生成的讲义的截图（不是问答回答）；②「可视化实验室的图超出屏幕了，要自适应屏幕大小，用户无需滚动鼠标就能看到整张可视化图片；允许右侧栏可以滚动，修」——是新生成的可视化图片，不是样例。
+
+**范围**：两处都是 CSS/布局修复，不改数据、零新依赖、不动模型提示词。① 生成讲义（NoteReader 阅读管线）里的宽公式溢出阅读栏；② 可视化实验室「现场生成」（shell.ts 确定性模板壳）整页未锁单屏，模型画的图超出屏幕。
+
+**改法**：① `styles/reader.css`：`.nr-main .katex-display` 与 `.nr-co-body .katex-display` 各加 `overflow-x: auto; overflow-y: hidden; max-width: 100%`（对齐 `.answer-md .katex-display` 既有先例——宽公式在栏内横向滚动，不再溢出到旁栏/撑出页面）。② `features/lab/shell.ts` 模板壳 CSS：`#v-stage>*` 加 `max-height:100%`，svg 加 `max-width:100%;height:auto`，canvas/img 加 `max-width:100%;max-height:100%;object-fit:contain`（画布内图缩进舞台、保持纵横比）；新增宽屏媒体查询 `@media (min-width:881px)`：`html,body{height:100%;overflow:hidden}`＋`.v{height:100dvh;grid-template-rows:minmax(0,1fr)}`＋`.v-stagewrap{min-height:0}`＋`.v-side{overflow-y:auto;min-height:0}`（单屏不滚动、右栏内部滚动）；窄屏仍上下排、整页可滚。
+
+**验证**：四道门全绿——verify:content ✓、typecheck ✓、**460 tests**·47 files ✓（原 459 +1：shell.test.ts 增「宽屏锁单屏：整页不滚动、右栏内部滚动、画布内图缩进」断言）、build ✓（仅既有 >500kB chunk 警告）。浏览器实测（vite dev + browser-use）：① 公式——demo 讲义「正交投影与最小二乘法」9 处 `.katex-display` 计算样式 `overflow-x:auto`，首处 `scrollWidth 392 > clientWidth 371` 已栏内滚动不再溢出；② 可视化——用真实 `assemblePage` 输出（临时测试落盘、验证后已删）载入：桌面视口 1300×820（宽屏 iframe）`scrollHeight=820=视口高`（整页不滚动）、`html/body overflow:hidden`、`.v-side scrollHeight 2716 > clientHeight 769` 且 `overflow-y:auto`（右栏滚动）、1600×1000 画布缩到 850×531（纵横比保持）；窄屏 423px 画布缩到 375×235、无横向溢出。截图存于会话临时目录 `lab-gen-desktop-fit.png` / `lab-gen-narrow-fit.png`。
+
+**已知缺陷**：① 宽公式栏内横向滚动而非缩小字号（KaTeX display 本身 nowrap，与 `.answer-md` 一致，缩小需改 KaTeX 参数，超出本轮范围）；② 现场生成画布的鼠标交互若按固定像素坐标算，缩放显示后交互坐标可能错位（壳只能做显示层缩进，交互自适应靠模型按 `vein.stage` 尺寸画，提示词 §4 已引导「vein.stage 已定好尺寸」）；③ 浏览器实测用无 key 的确定性壳输出与 demo 讲义，真 key 下模型生成的页面/讲义未实测。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 二十二轮：页码索引接到关联探索／可视化实验室／思维导图（已完成）
+
+**用户指令（H）**：页码查看只用在关联探索、可视化实验室、思维导图三块，问答板块用已有的就好；「读整书记页码 → 取分支时按 bookKey 查回页码 → 随请求返还」——这个读整书页码是共享的：学习工作台读整书记下页码，别的板块能查；别的板块读了页码，学习工作台也能查。
+
+**范围**：把二十一轮落进 IndexedDB 的页码索引（scanIndex）接到三个板块的「取分支」路径；问答 deskAsk 不动（仍走目录定位＋按页发图的老路）。三板块查到页码就把对应书页图随请求发给模型，查不到照旧走纯文字/纯笔记，不中断流程。零新依赖。
+
+**改法**：① `connection/pdfPages.ts`（新模块，无环）：从 scannedPdf.ts 拆出页转图（openDoc/renderDocPages/renderPages/renderFilePages/pdfFilePages 与 ASK 常量），新增 `branchRange`（按 bookKey 查 findBookPages、页数封顶 MAX_BRANCH_PAGES=16）与 `indexedBranchPages`（loadScanIndex→branchRange→renderPages 返回书页图）；scannedPdf.ts 去掉渲染组、从 pdfPages 再导出旧路径，问答/整理/讲义三处 import 不变。② `scanIndex.ts` 加 `findBookPages` 纯函数：按查询从一本书的页码记录里定位最相关一节的页区间（节名/讲名包含关系评分＋词重合计分＋讲级兜底），本地复制 norm/qTerms/QUERY_STOP 以免引 exploreAi 成环。③ `exploreAi.ts`：`ExploreContext` 增 `scanBooks`（带「书名:大小」键），gatherContext 对扫描版 PDF 记 scanBooks，`explore()` 在 gatherContext 后 `scanBookPages` 查索引、命中就把「## 教材书页」注记＋书页图附进第一条 user 消息。④ `lab/generate.ts`：`contextText` 改返回 `{ text, pages }`，命中索引就把书页图附进计划消息。⑤ `atlas/mindGen.ts`：`MindInput` 增 `scanBooks`（collectInput 列工作区所有 PDF 教材、记「书名:大小」键，不读内容）；`generateMind` 逐枝生成前按「枝 text+focus」查 `indexedBranchPages`、命中把书页图附进该枝消息；`visibleInput` 把 scanBooks 从模型可见 JSON 里剔除（程序内部字段不进提示词）；`MapGenerate.tsx` 空态判定与材料说明纳入 PDF 教材。
+
+**验证**：四道门全绿——verify:content ✓、typecheck ✓、**459 tests**·47 files ✓（原 447 +12：findBookPages 4、branchRange 3、gatherContext scanBooks 2、collectInput scanBooks 1、generateMind 逐枝附图/渲染失败降级 2；新增 pdfPages.test.ts）、build ✓（仅既有 >500kB chunk 警告）。
+
+**已知缺陷**：① 书页图附进枝消息后，模型从图里抄的公式/出处没有机器可核对的原文（扫描版无文字层），checkOutput 按「保真优先」删掉这些公式——枝的结构/关系能借图，公式仍只能来自 md 笔记；② 页码索引只记页码不记页图，书不在工作区或整页重载后 file=null 时，查回页码也渲染不了书页图（同前几轮）；③ 真 key 下三板块附图后的实际质量未实测。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 二十一轮：页码索引从工作区文件迁到 IndexedDB（已完成）
+
+**用户指令**：问「把页码文件改为存在 IndexedDB，改动工作量大不大？」——先答工作量与取舍（A：改 IndexedDB／B：维持现状），用户选 A 后动手。
+
+**范围**：把页码索引的存储从工作区文件 `.vein/scan-index.json` 迁到浏览器 IndexedDB（复用 `vein-workspaces` 库），不改索引的键/内容/语义（仍是「书名:大小」→ 各节页区间，仍是衍生数据、损坏返回空索引）。不做旧数据迁移：已存在于 `.vein/scan-index.json` 的记录被忽略，那本书下次重走一次整书直发重建索引。
+
+**改法**：① `store/idb.ts`：`StoreName` 增 `'scanIndex'`、建库清单加 `scanIndex`、`DB_VERSION` 2→3。② `scanIndex.ts`：`loadScanIndex`/`recordScanBook` 由 `readJson/writeJson` 改 `idbGet/idbPut`，去掉 `store` 参数与 `SCAN_INDEX_PATH` 导出，记录以 `{ id: 'scan-index', ...index }` 存进 `scanIndex` 库。③ `deskOrganize.ts`：两处 `loadScanIndex(opened.store)`→`loadScanIndex()`、`recordScanBook(opened.store, …)` 去首参、续轮文案「页码记录（.vein/scan-index.json）」→「页码记录（本机索引）」。④ `deskLesson.ts`：一处 `loadScanIndex()` + 两处注释路径措辞。⑤ 三份测试改 mock：`scanIndex.test.ts` 改 mock `../../store/idb`；`deskOrganizeScan.test.ts` 改 recordScanBook 断言与文案断言；`deskLessonScan.test.ts` 由「readJson 按路径分发」改 mock `./scanIndex` 的 `loadScanIndex`。
+
+**验证**：四道门全绿——verify:content ✓、typecheck ✓、**447 tests**·46 files ✓（测试数不变：scanIndex 3 条重写为 idb mock 版，deskLessonScan 那条「退回页码索引」改走 loadScanIndex mock）、build ✓（仅既有 >500kB chunk 警告）。
+
+**已知缺陷**：① 不做旧数据迁移，升级后已有的 `.vein/scan-index.json` 被忽略，同一本书首次要走一遍整书直发（多烧一次 token）；② 索引进 IndexedDB 后不随文件夹导出，用户看不到、清浏览器数据即丢（方案 A 的既定代价）；③ 同二十轮：索引兜底只找回页码，整页重载后 `scans[0].file=null` 仍渲染不了书页图，需重拖 PDF。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 二十轮：讲义生成读回页码索引＋整理强制逐节报页码（已完成）
+
+**用户指令**：截图里模型问「能提供全书的章节页码索引，或重新附上书页图吗」，用户定根因＝讲义生成板块没读页码索引。
+
+**核对**：`deskLesson.ts` 全程不 import `scanIndex`——`sectionScan` 只认 `lesson.pages[i]`＋`scans[0].file`，两者任一缺失就 `return null` 不发书页图、不给页码，模型只好问。索引（`.vein/scan-index.json`，十六轮起由整理落盘）从没被讲义生成读过；且整理提示词里 `pages` 整个字段可省略——模型首轮漏报页码，索引就记成「未记页码」，后续步骤无据可用。两个缺口互为因果：不强制报 → 索引空 → 读索引也无用。
+
+**改法**：① `deskLesson.ts` `generateLesson` 先 `loadScanIndex`，按 `bookKey(name,size)` 取回这本书的记录；`sectionScan` 加 `index` 参数——`lesson.pages[i]` 为 `undefined`（方案缺省）时退回索引里同一讲（`file`/`title` 匹配）记下的页区间，`null`（模型明确说这节无书页）不覆盖。② `prompts/WORKSPACE_ORGANIZE.md` v1.5：附了扫描版 PDF 时 `pages` 必须逐节给出（漏报＝后续步骤拿不到页码），没附扫描件才可省略。③ `deskOrganize.ts` `followupContent` 无记录分支改诚实措辞：不再写「页码已在方案 JSON 里记过」，改「索引里没有这本书的有效页码，需要页码就写进 ask 请读者重新附图」。④ 同提示词补「目录页已随整本书页图发给你，不要请读者重拍目录页/书页图」——首轮整书直发本就含目录页，截图里模型问「拍一下目录页」正由此而来（提示词只说了目录在书页图里，没明说不许回头要）。已实现功能（续轮读回页码、重载免重发整书、四板块断点续看）全部保留。
+
+**验证**：四道门全绿——verify:content ✓、typecheck ✓、**447 tests**·46 files ✓（原 446 +1：deskLessonScan 新增「方案 pages 缺省时退回页码索引照样发书页图」）、build ✓（仅既有 >500kB chunk 警告）。④ 为提示词规则（无测试增量），补后 verify:content 复跑 ✓。
+
+**已知缺陷**：① 索引兜底只在文件句柄还在时能渲染书页图——整页重载后 `scans[0].file=null`，页码能找回但书页图仍渲染不了（需重拖 PDF，与十七轮同）；② 整理首轮是否真逐节报页码未真 key 实测（提示词约束，模型未必每次遵守）；③ 兜底只覆盖同名同大小（bookKey），改名/换文件视为另一本。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 十九轮：修复页码索引读回/恢复分支的健壮性（已完成）
+
+**用户指令**：检查修改过的整个代码，修复潜在 bug，已实现的功能不要丢。
+
+**核对（不盲改）**：复查 `deskOrganize.ts` / `scanIndex.ts` 本次及相邻改动，找到三类潜在问题：① `loadScanIndex` 的损坏判定 `typeof raw.books !== 'object'` 放过 `null`（`typeof null === 'object'`）——索引文件若写坏成 `books: null`，`scanBookRecord` 里 `index.books[bookKey(...)]` 直接 TypeError 抛错，违反「损坏返回空索引」的模块契约；② `recordedPagesNote` 与恢复分支对索引记录字段形状无守卫——`lessons` 若是字符串（`?.length` 真、`.map` 抛错）或 `sections`/`pages` 非数组，会崩溃或输出 `undefined` 页码；③ `finish` 无条件 `recordScanBook`——续轮/恢复轮模型返回空讲义（`lessons=[]`）会用空记录覆盖索引里已有的好页码（丢「完整成果」）。
+
+**改法**：① `scanIndex.ts` `loadScanIndex` 补 `!raw.books || Array.isArray(raw.books)` 判定；② `deskOrganize.ts` `recordedPagesNote` 加 `Array.isArray` 守卫（lessons／sections／pages），页码值加 `typeof p.from/to === 'number'` 校验；恢复分支条件 `rec?.lessons?.length` 改为 `rec && Array.isArray(rec.lessons) && rec.lessons.length`；③ `finish` 落盘条件加 `plan.lessons.length`（空讲义不覆盖旧索引）。已实现功能（续轮读回页码、重载免重发整书）全部保留。
+
+**验证**：四道门全绿——verify:content ✓、typecheck ✓、**446 tests**·46 files ✓（原 445 +1：deskOrganizeScan 新增「重载后索引记录损坏（lessons 非数组）不崩溃照旧直发」；scanIndex.test 的 loadScanIndex 用例补 books:null／books:[] 两种）、build ✓（仅既有 >500kB chunk 警告）。
+
+**已知缺陷**：同十八轮——① 索引只记页码不记页图，标页码不重读图，仍需书在工作区；② 重载恢复把「此前方案」直接当 prior 返还，同一本书想全新整理会被旧方案先入为主，要全新读只能换文件（改名→不同 bookKey）重走整书直发；③ 真 key 下返还索引后标页码质量／重载恢复方案质量未实测。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 十八轮：续轮读回页码索引＋重载后凭索引免重发整书（已完成）
+
+**用户指令**：①「页码文件写在 IndexedDB 中，这是一个完整的成果；模型需要（注意是需要，比如途中模型要求提供页码信息）读取页码文件时，要能把这个文件返还给它」；② 追问确认后「加」——重载后 history 丢、重拖书也要凭索引免重发整书。
+
+**先核对（不盲改）**：十六轮（#95/#96）把第一次读整书记下的各节页码写进 `.vein/scan-index.json`（`recordScanBook`），但全仓 grep 确认 `loadScanIndex` 除 `scanIndex.ts` 自身与 `scanIndex.test.ts` 外**零调用方**——页码文件是「写了没人读」。`deskOrganize` 续轮走 `followupContent`，发给模型的只有内存里的 `history`（此前各轮方案 JSON），不是这份文件；整页重载 history 丢、或此前方案 JSON 里 pages 缺失时，模型拿不到页码，只能按「不编造」规则如实写「页码无法标出」。
+
+**声明范围**：只改 `deskOrganize.ts`（续轮读回索引返还页码；重载后 history 丢但索引里有这本书时免重发整书）＋ `deskOrganizeScan.test.ts`（mock 补 `loadScanIndex`/`bookKey`，新增 4 项用例）。**明确不做**：问答/讲义/关联探索对索引的跨重载复用仍圈定外；不 push main、不部署、只改不提交、零新依赖。
+
+**改法**：① import 增 `bookKey`/`loadScanIndex`/`recordScanBook`/`ScanBookRecord`/`ScanIndex`；把原 `recordedPagesNote(index, blocks)` 拆成 `scanBookRecord(index, blocks)`（按「书名:大小」取当前书记录）＋ `recordedPagesNote(rec)`（把 `lessons[].pages` 列成「『小节』PDF 第 from–to 页」，没记标「未记页码」）；② `followupContent` 增 `recordedPages` 参数——有记录追加「## 页码记录（.vein/scan-index.json）…现在返还给你」，无记录退回原「页码以方案 JSON 里 lessons[].pages 记的为准」；③ 续轮分支先 `loadScanIndex` 再传 `recordedPagesNote(scanBookRecord(...))`；④ 新增重载恢复分支——`prior` 空但 `scanBlocks` 有书且索引命中（`rec.lessons` 非空）时，把记下的方案（合成一条 prior：`lessons: rec.lessons`）＋页码返还给模型，`onStatus` 提示「已凭页码索引恢复…不再重发整本书页图」，跳过整书渲染。
+
+**验证**：四道门全绿——verify:content ✓、typecheck ✓、**445 tests**·46 files ✓（原 441 +4：deskOrganizeScan 新增「索引有书→续轮返还页码」「索引无书→退回方案 JSON 提示」「重载后索引有书→免重发整书返还」「重载后索引无书→照旧整书直发」四项）、build ✓（仅既有 >500kB chunk 警告）。
+
+**已知缺陷**：① 索引只记页码不记页图，返还页码后模型标页码不重读图，仍需书在工作区才有图可取；② 重载恢复把「此前方案」直接当 prior 返还——用户若想同一本书做全新结构的整理，模型会被旧方案先入为主，要全新读只能换文件（改名→不同 bookKey）重走整书直发；③ 真 key 下「返还索引后模型按它标页码」「重载恢复出的方案质量」均未实测。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 断点续看：成品落盘 IndexedDB，浏览器杀页重载后恢复（已完成）
+
+**用户指令**：①「切到别的网站再切回知脉，浏览器自己刷新，正在进行的任务消失了；DeepSeek 网页对话就不会」；② 贴出外部 AI 三条顾虑（续写烧 token／高频写盘卡顿／拼接与 JSON 灾难）后，经确认按「断点续看」方案做——只存成品、不续写半成品。
+
+**先核对（不盲改）**：两个原因分开看——应用内切路由导致的组件卸载（外部 AI 说的原因二）已在 #99/#100 用 taskStore 修过；现在丢的是原因一：浏览器杀后台标签页 → 整页重载 → 模块级内存 Map（taskStore／dockSession）清空。这正是日志里一直记的「整页重载仍丢内存态」已知缺陷。DeepSeek 网页版不丢是因为把会话存了服务端＋本地，我们没服务端，就用浏览器本地 IndexedDB 存成品。外部 AI 的三条顾虑全建立在「恢复＝让模型接着写（断点续写）」之上，本方案是「断点续看」（done/error 那一刻把成品原样存一份、重载原样读回显示），不重发请求、不流式写盘、不重拼 JSON——三条都不成立。
+
+**声明范围**：`store/idb.ts` 增 `tasks` 对象存储（DB_VERSION 1→2，onupgradeneeded 循环补建、既有三库不动）；`taskStore.ts` done／fail／setTaskResult 落盘、begin／stop／clear 删记录、模块加载时恢复（TTL 24h、过期顺手删除）；`deskLesson.ts` sectionScan 加空文件句柄守卫。**明确不做**：不存书／密钥（result 里 File／Blob／ArrayBuffer 一律置 null）、不续写半成品（生成中途被杀照旧重跑，与现状一致）、不把 dockSession 的草稿（PDF 句柄／附件／打开状态）持久化、不 push main、不部署、只改不提交、零新依赖。
+
+**改法**：① `idb.ts` 复用既有 helper，加 `'tasks'` 存储；② `taskStore.ts` 增 `sanitize`（JSON 序列化时 File／Blob／ArrayBuffer→null，整体不可序列化→null）、`persist`／`forget`、`restoreTasks`（模块加载即跑，只恢复 done／error、never running；`beginTask` 同名重开先删旧记录防恢复出上一轮的旧成品）；③ `deskLesson.ts` sectionScan `!scan.file` 返回 null（恢复出的方案书句柄为 null 时优雅跳过，不崩溃）。
+
+**验证**：四道门全绿——verify:content ✓、typecheck ✓、**441 tests**·46 files ✓（原 434 +7：新增 taskStore.test.ts 7 项——done 落盘 File→null、fail 落盘、begin／stop／clear 删、setTaskResult 重落盘、running 途中不落盘、恢复读回成品、过期记录跳过并删除）、build ✓（仅既有 >500kB chunk 警告）。
+
+**已知缺陷**：① 只存成品不存半成品——生成中途被浏览器杀掉的拿不回来，照旧重跑（与现状一致，不做续写正是为了避免烧 token／节流／拼接三条代价）；② 恢复出的整理方案不带扫描件书句柄（书不存，file=null），要从它生成讲义需重新拖入 PDF；③ dockSession 草稿（附件、打开状态）仍内存级，整页重载仍丢；④ 真机「切标签页→杀页→切回」未实机截图（无 Chrome 环境，靠单测＋typecheck 覆盖，UI 行为待用户验证）；⑤ TTL 取 24h，跨天的成品重载后会被清掉。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 页码索引落盘＋续轮不重发整书（已完成）
+
+**用户指令**：①「就是第一次请求后用户补充条件，不要发起一次新的 API 请求，直接在原来的会话里对话」；②「第一次应该就把页码记录下来，包括关联探索、可视化实验、思维导图涉及读整书＋随后取分支的任务都应该这样记录」（本轮经确认圈定：**先做工作台内闭环**）。
+
+**先核对（不盲改）**：`chat()` 无状态——每次调用收完整 `messages` 数组、无服务端会话，「多轮对话」＝重发历史（续写只在单次调用内靠 `soFar`+`CONTINUE`）。当前 `deskOrganize` 续轮走的是「整本书页图每轮重发」（#95 定下），第一次读整书记下的页码只存在当轮方案 JSON 里、**不落盘**，续轮若想「不重读整书、直接取分支」无据可依——这正是用户要的：第一次记页码，后续复用。
+
+**声明范围**：新建 `features/workspace/scanIndex.ts`（页码索引落盘 `.vein/scan-index.json`）；`deskOrganize.ts` 第一次读完整书后把 `lessons[].pages` 落盘、续轮改走 `followupContent`（滤掉 pdfscan、只带此前方案 JSON＋新指令、不重渲染书页图）；`WORKSPACE_ORGANIZE.md` v1.3→v1.4。**明确不做**：问答／讲义／关联探索对索引的跨重载复用（圈定范围外）、lab／思维导图的页码记录、不 push main、不部署、只改不提交、零新依赖。
+
+**改法**：① `scanIndex.ts`——`SCAN_INDEX_PATH='.vein/scan-index.json'`（走 `.vein/` 隐藏目录、SKIP 已豁免）；`bookKey=name:size`；`ScanBookRecord{name,numPages,lessons[{title,file,sections,pages}],at}`；`loadScanIndex` 容错（缺失/损坏回空）；`recordScanBook` 写书后按 `at` 降序保留最近 20 本。② `deskOrganize.ts`——`finish` 在 `scanBlocks.length` 时 `recordScanBook(...).catch(()=>undefined)` 落盘（不阻断主流程）；删 `priorLines`；新增 `followupContent`（把 `pdfscan` 附件滤掉、只发「此前方案 JSON＋新指令＋页码以方案 JSON 里 `lessons[].pages` 记的为准」）；`deskOrganize` 开头 `prior?.length` 时短路走 `followupContent`。③ `WORKSPACE_ORGANIZE.md` v1.4——整本书页图只在第一轮全发、续轮不再重发、页码以方案 JSON 记的为准，新增内容无页码写进 `stillMissing`/`ask`。
+
+**验证**：四道门全绿——verify:content ✓、typecheck ✓、**434 tests**·45 files ✓（原 430 +4：`scanIndex.test.ts` 3 项＋`deskOrganizeScan.test.ts` 续轮改「不重发整书」＋落盘断言）、build ✓（仅既有 >500kB chunk 警告）。中途一处测试挂：mock 的 `recordScanBook` 返回 `undefined` 使 `await …catch` 报错，改 mock 工厂返回 `Promise.resolve()` 后全绿。
+
+**已知缺陷**：① 索引只记页码不记页图，跨重载复用仍需该书仍在工作区（书没了页码无从取图）；② 问答／讲义／关联探索对索引的跨重载复用、lab／思维导图的页码记录本轮未做（圈定范围外，待后续轮）；③ 真 key 下续轮「不重读整书、按页码取分支」的质量未实测。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 续轮「没附书页」澄清＋合并消息措辞修正（已完成）
+
+**用户指令**：①「第一轮它就读取了书，后面还说没读取？」（附截图：续轮整理方案的 `stillMissing` 首条写「本轮没有附任何书页图，也未见此前各条消息读出的书页片段，因此四份讲义各节对应的 PDF 页码无法标出，需要补书页后逐节核对」）。
+
+**先核对（不盲改）**：这句不是模型忘了，而是它**如实**复述了它那一轮收到的真实输入。`deskOrganize` 里「无扫描件」分支走 `mergeContent(listing, attachments, instruction, scanBlocks=[], fragmentJsons=[], prior)`——没有 blocks 就没有「## 扫描版 PDF」节、没有 fragments 就没有「## 此前各条消息读出的书页片段」节，模型收到的就是一条「只有清单+要求+（可能的）续轮对话」的纯文字消息。所以那一轮 `attachments` 里已经**没有 pdfscan**（书丢了），模型按提示词「不编造」规则如实写「没附书页、标不了页码」。根因就是上一轮的组件本地状态丢失 bug（切首页 attachments/history 被清空），上一轮已用 `dockSession` 修复。顺带发现分批合并消息措辞自相矛盾：`priorLines` 写「整本书页图这一轮照发」、`mergeContent` 又写「这一次没有重发」，两者同处一条合并消息，多批次+续轮时模型可能把「这条合并消息不再重附图」误读成「本轮没发图」。
+
+**声明范围**：只改 `deskOrganize.ts` `mergeContent` 一处字符串，把「书页图按此前消息的分批说明读过，这一次没有重发」改为「本轮的整本书页图已在前面的分批消息里全部发过，这条合并消息不再重附图；下面的「书页片段」就是依据那些图读出的」。**明确不做**：不动续轮重发书页的逻辑（测试已证明 attachments 在时续轮照发 20 张图）；不 push main、不部署、只改不提交、零新依赖。
+
+**改法**：见上，一处字符串。
+
+**验证**：typecheck ✓、**430 tests**·44 files ✓（无测试改动；verify:content/build 不受影响）。真 key 下模型是否不再误报「没附书页」未实测（提示词/措辞级改动，待用户真 key 验证）。
+
+**已知缺陷**：用户已有会话里已丢失的附件不会被追回——需重新添加一次 PDF（内存级持久化只对之后的导航生效，不回溯）。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 整理面板切路由状态丢失修复（已完成）
+
+**用户指令**：①「为啥我切换到知脉网站首页，正在进行的讲义整理就消失了？，检查一下代码」。
+
+**先核对（不盲改）**：整理任务本身挂在 `taskStore`（模块级内存 Map），切路由不断、不被 stop/clear（全仓 grep 确认只有问答/图谱/实验室的 clearTask/stopTask，整理任务无人中止），所以**任务进度与结果没有丢**。真正丢的是三处**组件本地状态**：① `DeskOrganize` 的 `attachments`／`instruction`／`history` 是 `useState`，切到首页组件卸载即清空——用户放进去的资料（扫描 PDF 句柄等）没了；② `AiDock` 的 `open`／`mode` 也是 `useState`，切回来对话框收着、停在「问答」标签，用户看不到整理面板；③ 页眉 logo（`Link to="/"`）与封面入口（`to={s.path}`）都**丢掉 `?ws=`**，非示例工作区（用户自己的教材工作区）切到首页再回来会落到示例工作区，`organize:${ws.id}` 的键变了，任务连同草稿彻底对不上号。
+
+**声明范围**：新增 `features/workspace/dockSession.ts`（内存级会话：对话框 open/mode 用 useSyncExternalStore 订阅 + 每工作区一份整理草稿 Map）；`AiDock` 的 open/mode 改为从会话初始化并同步回写、`DeskOrganize`/`DeskLesson` 加 `key={ws.id}` 使切工作区时重挂载不串资料；`DeskOrganize` 的 attachments/instruction/history 从草稿初始化并回写；`App.tsx` logo 与 `CoverPage.tsx` 封面入口补 `?ws=`。**明确不做**：不把草稿写 localStorage/IndexedDB（隐私边界：教材/PDF 句柄不进任何持久层，整页重载仍丢——与 taskStore 同哲学）；不 push main、不部署、只改不提交、零新依赖；问答/讲义/图谱等其它面板不动。
+
+**改法**：见上。测试 +2（`dockSession.test.ts`：草稿按工作区隔离存取、open/mode 可恢复）。
+
+**验证**：四道门全绿——verify:content ✓、typecheck ✓、**430 tests**·44 files ✓（原 428 +2）、build ✓（仅既有 >500kB chunk 警告）。
+
+**已知缺陷**：① 草稿是内存级，整页重载（直接输网址/浏览器丢弃标签页）仍会丢——这是浏览器行为，与 taskStore 一致，未做持久化（隐私边界不让教材 PDF 进持久层）；② 真机浏览器里「切首页→切回」的恢复未实机截图（无 Chrome 环境，逻辑靠单测 + typecheck 覆盖，UI 行为待用户验证）；③ 问答面板的历史（turns）仍是组件态，切路由会丢——本轮只修用户报告的整理面板，未一并处理。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 问答提示词：方法讲最好的、事实照讲义（已完成）
+
+**用户指令**：①「只是学习工作台-问答模式降档吧？」（确认上轮思考降档只作用问答，是）；②「现在模型是根据书本生成的，不过很多时候教科书上的方法不是最好的……大模型参考书上的过程，然后根据它自己的知识，输出最好的结果，不一定要照搬教材」；③「你要把这个写成一个边界清晰、可实现的提示词，然后不局限于这一个问题」（附 DeepSeek 网页版截图：高斯定理用立体角推导一步到位，本应用则按教材 §1.4.2「先算特殊情形再叠加」逐条照搬）。
+
+**先核对（不盲改）**：`prompts/WORKSPACE_ASK.md`（v1.0）只写「用读者自己的讲义回答」＋「讲义没讲到的明说」，没有「推导方法可否偏离讲义」的规则——模型看到书页就倾向逐字复述教材推导路径，即使用户知道有更一般的方法。边界在「什么必须照讲义」（结论、条件、公式、页码、出处编号——保真）与「什么可自选」（推导路径、思路、举例——讲法），两者不能混；与 AGENTS.md §1.2「保真优先于好看」一致。
+
+**声明范围**：只改 `prompts/WORKSPACE_ASK.md` 一条提示词。**明确不做**：不动代码（deskAsk／chat／渲染均已上轮完成）、不 push main、不部署、只改不提交、零新依赖；整理／讲义／图谱等其它生成入口的提示词不在本轮范围。
+
+**改法**：「怎么回答」新增第 7 条「方法讲最好的，事实照讲义」，原第 7 条 Markdown 顺延为第 8 条；「扫描版书页」段补第 5 条指向同一规则；版本号 v1.0→v1.1、日期 2026-11-28。规则要点：讲义给的是「什么是真的」，不是「必须这样讲」；结论/条件/公式/页码/出处编号只能来自给出段落或书页；讲解怎么得到它（推导路径、思路、举例）可用最清楚、最一般的方法，哪怕与讲义路径不同；换了方法用一句「讲义里是……，这里换一种更简单的讲法：」点明区别，让读者分清哪句来自讲义、哪句是模型自补；不许把自选方法说成讲义里写的。不指名高斯定理，不限具体问题。
+
+**验证**：四道门全绿——verify:content ✓（内容校验含提示词）、typecheck ✓、**428 tests**·43 files ✓（本轮无代码改动，测试数不变）、build ✓。真 key 下「回答不再照搬教材」未实测（提示词改动，待用户真实模型验证）。
+
+**已知缺陷**：提示词层面约束，模型未必每次都遵守「点明区别」；真 key 未验证生成效果；若用户认为换方法后与教材对照更费眼，可回退该条。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 问答思考降档／公式渲染修复（已完成）
+
+**用户指令**：①「学习工作台-问答模式AI大模型的思考程度可以降低一些，我让 deep seek-flash 去回答高斯定理推导，模型思考了四万多字才开始生成，一般 deep seek 网页版很快就出结果了」；②「公式渲染出问题，修一下」（附截图：问答回答里 `\oint_S …\tag{1-25}`、`\mathrm{d}\Phi_E=…\tag{1-17}` 两条独立公式显示成红色 LaTeX 源码，行内 `$…$` 正常）。
+
+**先核对（不盲改）**：① DeepSeek flash 思考模式默认开启、默认强度 high，请求里 `thinking:{type:'disabled'}` 关思考、`reasoning_effort:'low'` 降强度（查官方文档与多家转售网关：deepseek-flash 支持这两参数；各家参数名不同，非 DeepSeek 不猜不发）。本仓库 `chat()` 的 `once()` 载荷目前只发 `model/temperature/max_tokens/messages/stream`，没有思考控制字段；`readStream` 已识别 `reasoning_content`（思考字数）。② 公式红字根因在渲染管线：AI 回答走 `Md`→`renderMd`（`parseMarkdown` + `renderNodes`），**没有**跑 `parseNote` 里的 `promoteDisplayMath`——模型把独立公式写成单行 `$$…$$`，remark-math 按行内公式解析，带 `\tag` 的 KaTeX 直接报错（`strict:'ignore'` 下显示成 `.katex-error` 红字源码，本地 node 实测 inline 有 katex-error、display 无）。阅读器路径（`parseNote`）早已处理单行 `$$…$$`（DEVELOPMENT_LOG 2155 行记过），唯独 AI 回答路径漏了。
+
+**声明范围**：① `chat.ts` 的 `opts` 增 `thinking?: 'off' | 'low'`，`once()` 载荷对 DeepSeek（模型名含 deepseek 或 baseUrl 是 api.deepseek.com）才附上 `thinking:{type:'disabled'}`（off）或 `reasoning_effort:'low'`（low）；`deskAsk.ts` 三条 chat 调用（正常／扫描命中／扫描未命中）都传 `{ thinking: 'off' }`。② `parseNote.ts` 导出 `promoteDisplayMath`，`md.tsx` 的 `renderMd` 在 `renderNodes` 前调用它，把单行 `$$…$$` 提升为独立公式。**明确不做**：整理/讲义/图谱/实验室等其它生成入口不降思考（用户只提问答）；不 push main、不部署、只改不提交、零新依赖；非 DeepSeek 供应商不加思考字段（各家参数不同，不猜）。
+
+**改法**（4 文件 + 2 测试文件，零新依赖）：见上。测试新增 4 项——chat.test.ts 3 项（DeepSeek off 带 `thinking:{type:'disabled'}`／low 带 `reasoning_effort:'low'` 且不夹带 thinking 开关／非 DeepSeek 不猜不发）；explore.test.ts 1 项（单行 `$$…$$` 带 `\tag` 渲染出 `katex-display`、无 `katex-error`）。
+
+**验证**：四道门全绿——verify:content ✓、typecheck ✓、**428 tests**·43 files ✓（原 424，+4）、build ✓（仅既有 >500kB chunk 警告）。
+
+**已知缺陷**：① 「关思考」只对 DeepSeek 生效，且把 `thinking`/`reasoning_effort` 两个字段原样发给官方与网关都未实测（真 key 未验，字段来自官方文档与转售网关说明）；关思考可能影响需要深度推理的难题质量，用户要硬题质量时可改回 `'low'` 或去掉；② 单行 `$$…$$` 夹在句中（前后有文字、不成独立段）时 `promoteDisplayMath` 不提升，`\tag` 仍会红字——本轮只覆盖「独占一段」的常见写法；③ 问答思考降档只改了问答三支路，整理/讲义等 JSON 步骤仍默认思考（用户未要求，如实记录）。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 问答切片层级修复／书页降采样压缩／讲义面板用户资料入口（已完成）
+
+**用户指令**：①「请修复 PDF 切片时的层级识别错误。目前的逻辑错误地把次级标题（如 §1.4.1）当作了与上级标题（如 §1.4）同级的边界。导致 §1.4 的子标题一出现，程序就以为该节结束了，从而把正文截断。请修改提取逻辑：只允许同级别或更高级别的标题作为当前小节的结束边界」；②「问答模块回答太慢：请在前端限制画布的分辨率（比如降采样），把图片尽量压缩，减小传输体积」；③「讲义生成模块，如果用户自己提供资料，需要有一个加载的入口」。
+
+**先核对（不盲改）**：① 根因在问答扫描支路的 `rangeOf`——目录条目按 `to = 下一条目页码 − 1` 截区间，遇到 §1.4.1 这种相邻小节就把 §1.4 截断到只剩标题和开头一句（用户截图里模型说「你给的书页只有 §1.4 的标题和开头一句」正是此因）。② 问答书页渲染 `renderOne` 固定 1400px 长边 + `toDataURL('image/jpeg', 0.82)`，八页一次发确实偏大偏慢。③ 讲义面板 `generateLesson` 的 `sources` 只认「发现的候选 + 扫描件」，用户自备资料（笔记/网页/PDF）没有入口，`LessonPanel` 无任何文件/链接输入。
+
+**声明范围**：① `scannedPdf.ts` 新增 `depthOf`（章=0、`1.4`=1、`1.4.1`=2、认不出编号记 −1 当最浅处理），`rangeOf` 结束边界改为只允许 `depthOf ≤ 当前深度` 的条目结束当前节——§1.4.1 不结束 §1.4（当正文继续提取），只有同层 §1.5 或更浅的第 2 章才结束。② `renderOne`/`renderDocPages`/`renderPages`/`renderFilePages` 全链加 `quality` 参数（默认 0.82 不动），新增问答专用 `ASK_PAGE_LONG_EDGE = 960`、`ASK_PAGE_JPEG_QUALITY = 0.6`，`deskAsk.ts` 问答支路改按 960px/0.6 渲染书页。③ `deskLesson.ts` 新增 `describeUserMaterial(attachments)` 帮助文本 + `generateLesson` 加 `attachments` 参数（`sources` 补 `origin:'user-import'`、`license:'读者自有资料（不公开）'`、`paraphrase-only`，binary/pdfscan 跳过），`LessonPanel.tsx` 加「添加资料」文件选择（`readScanAttachment` 每文件判扫描件）+ 网址输入（`urlsToAttachments`）+ 附件 chips + 入口文案。**明确不做**：不 push main、不部署、只改不提交、零新依赖；整理/关联探索面板不加资料入口（本轮只讲义面板）。
+
+**改法**（2 源文件 + 2 组件/流程文件 + 3 测试文件，零新依赖）：见上。测试新增 3 项——scannedPdf.test.ts 2 项（次级标题 §1.4.1/§1.4.2 不结束 §1.4、无同层下一节时更高层第 2 章结束且子标题照跳）、deskLessonScan.test.ts 1 项（用户资料进 sources：origin/title/license、帮助文本、图片附件进 ContentPart）；deskAskScan.test.ts 断言更新为 `renderPages(..., 960, 0.6)`。
+
+**验证**：四道门全绿——verify:content ✓、typecheck ✓、**424 tests**·43 files ✓（原 421，+3 新测试）、build ✓（仅既有 >500kB chunk 警告）。
+
+**已知缺陷**：① 认不出编号的条目按最浅（−1）处理，会结束上一节——真实教材目录若写成不带编号的「高斯定理」这类条目标题，仍可能误截（`matchSection` 命中靠编号/词重合，`rangeOf` 的边界判断对无编号条目保守）；② 960px/0.6 是问答支路的折中值，真实供应商下的清晰度与体积平衡待用户真 key 实测；③ 讲义面板资料入口只做「读正文进 sources + 帮助文本」，扫描件 PDF 提示「先经整理步骤带出页区间」，未做资料直接参与逐节书页渲染。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 图谱／关联探索／实验室同款迁移到后台任务仓库（已完成）
+
+**用户指令**：「图谱关联探索实验室同款迁移，要求完成」——把 #99/#100 已做完的工作台三模式迁移，同款推广到剩下三个板块：图谱（MapGenerate 导图生成、MindAssist AI 改图）、关联探索（Explorer）、实验室（GenPanel 现场生成），全部挂进 `apps/web/src/app/taskStore.ts`，让切标签页／切路由不再中断长文本生成。
+
+**先核对（不盲改）**：三个板块的生成入口仍是组件内 `useState` + `useRef<AbortController>`，卸载即 abort（MapGenerate/MindAssist/GenPanel/Explorer 的清理函数）或结果随卸载丢失。工作台三模式已在 #99/#100 迁到 taskStore（`ask:`/`organize:`/`lesson:` 前缀），本轮把其余三块迁齐。taskStore 的 `TaskProgress` 多步字段（`step`/`total` 给关联探索数字步、`stage`/`plan`/`tool`/`tail` 给实验室步骤名）在 #82 已扩展好，直接复用。
+
+**声明范围**：① atlas 两入口——`MapGenerate` 迁 taskStore（`mapgen:${id}`，`beginTask(taskId,'atlas',name)` → `generateMind(...)` → `t.done({collected, result})`）；`MindAssist` 迁 taskStore（`assist:${id}`，`interface AssistResult {ask, result, diff}`，`updateMind(..., t.signal, onProgress)` → `t.done(...)`，点「应用」后 `clearTask`，差异预览从 task result 恢复）；`AtlasPage` 传 `id={workspace.id}`。② connection `Explorer` 迁 taskStore（`explore:${workspace.id}`，`interface ExploreTaskResult {turn, m}`；ask 时 `beginTask(taskId,'connection',q)`，`explore(..., t.signal, onProgress)` → `t.done({turn, m})`；fold effect 按 `turn.id` 去重后 `pushTurn`；进度 `step/total` 走 TaskProgress 数字步）。③ lab `GenPanel` 迁 taskStore（`lab:${id}`，GenProgress 的 `step`（'read'|'plan'|'code'|'repair'）映射到 TaskProgress 的 `stage`，`toTaskProgress`/`toGenProgress` 两个转换器；生成 effect 按 `taskSnapshot()[taskId]` 状态防重跑；恢复 effect 落结果；修复走 `beginTask` + `repairViz` → `done`）；`LabPage` 传 `id={wsId}`。④ taskStore 新增 `setTaskResult(id, result)`：任务已出结果后把最新结果盖回仓库。**明确不做**：不 push main、不部署、只改不提交、零新依赖；「标签页被完全丢弃后整页重载」仍会丢内存态（浏览器行为，如实记录）。
+
+**迁移中抓出的真 bug（e2e-lab-gen 首跑当场挂「页面报错后自动修复一次并跑起来」）**：`repairViz` 复用同一 `run.id`、只递增 `repairs`，而恢复 effect 按 `id` 去重——修复结果与初始结果同 id，被当成「已应用过」跳过，页面永远停在「正在运行」。修法两处：① 恢复 effect 去重改按 `id:repairs:status` 版本串比较（`versionOf`）；② 新增 `setTaskResult`，让沙箱把 `running` 推进到 `ok`/`failed` 时同步给仓库——否则切路由回来读到的仍是任务里的旧 `running` 版，会重跑一次沙箱（GeoGebra/Pyodide 重载 CDN 要十几秒）。修后 e2e-lab-gen 16/16 全过。
+
+**顺修**：`scripts/e2e-connection-pan.mjs` 硬编码 Chrome 路径、本机只有 Edge，改成与其他脚本一致的浏览器回退数组（测试脚本改动，非产品代码）。
+
+**验证**：四道门全绿——`verify:content` ✓、`typecheck` ✓、**421 tests**·43 files ✓、`build` ✓（仅既有 >500kB chunk 警告）。e2e 七脚本全过：`e2e-lab-gen` **16/16**（9 浏览器工具免修复跑通＋隔离＋自动修复链＋Manim/Desmos/PhET＋刷新读回＋历史单条）、`e2e-lab-fit`、`e2e-connection-pan`、`e2e-linkage`、`e2e-tour`、`e2e-fix83` **13/13**、`e2e-scan-ask`（含切路由保活两项）。
+
+**已知缺陷 / 下一步**：① 真实模型（用户 key）下切路由保活与断连恢复未实测（e2e 全用假模型拦截）；② 「切标签页」路径靠「不主动中止 + readStream 断连转清晰报错」兜底，浏览器内存节省器真正冻结丢弃标签页时的整页重载仍会丢内存态；③ 至此四板块迁移全部完成。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 后台生成任务仓库：切标签页／切路由不再中断长文本生成（已完成）
+
+**用户指令**：测试发现「切换浏览器标签页或切换网页路由再回来，长文本的生成任务就中断了」。用户把根因拆成两种：情况一（切标签页，浏览器为省电把任务暂停甚至销毁）→「请检查流式请求的保活逻辑」；情况二（切路由导致组件卸载丢任务）→「把生成任务的状态（如进度、结果）提升到全局（比如 Context 或 Zustand 里），并放到后台继续跑，这样切回来还能恢复」。我问「路由懒加载需要改吗」，答不需要；随后授权「你选择最好的方法修改」。
+
+**先核对（不盲改）**：四个板块共 8 个生成入口，全是组件内 `useState` + `useRef<AbortController>`；其中 5 个卸载即 abort（AiDock 问答、MapGenerate、MindAssist、GenPanel、关联探索 Explorer 的 `useEffect(() => () => abort.current?.abort(), [])`），3 个不 abort 但结果随卸载静默丢失（DeskOrganize、DeskLesson）。路由懒加载不是根因——`<Routes>` 卸载/重挂组件才是。切标签页本身**不会**中断 fetch 流式请求（`chat()` 是 `reader.read()` 循环，无定时器/rAF），但浏览器内存节省器冻结/丢弃标签页会让服务端在中途断连，`reader.read()` 抛未捕获的 TypeError → 原始报错糊到界面。
+
+**声明范围**：① 新建 module-level 后台任务仓库 `apps/web/src/app/taskStore.ts`——`Map<id, TaskState>` + `Map<id, AbortController>` + 订阅者列表，`beginTask`（同名重开先中止上一轮，返回 handle：`signal/progress/done/fail`，且只在仍是当前这轮时生效，防旧轮完成误写新轮）、`stopTask`（用户点停止）、`clearTask`；`useTask(id)` 走 `useSyncExternalStore`（按 `snapshot[id]` 引用做选择器，别的任务发进度不重渲染本组件）；`visibilitychange` 只在隐藏时把 running 任务标 `backgrounded`、切回可见还原，**绝不主动中止任何任务**；`beforeunload` 有 running 任务时弹浏览器原生确认框（文案由浏览器定，不能自定义，已向用户如实说明）。② `ai/chat.ts` `readStream` 读循环包 try/catch——中途断连（非 AbortError）转成清晰 `ModelError`「模型服务在回答中途断开了连接…」。③ 迁工作台三模式：AiDock 问答（卸载不再 abort，进度/答案挂 store，切回恢复）、DeskOrganize 整理（plan/scans 挂 store）、DeskLesson 讲义（draft/预览 changeset 挂 store，`lastDraft`/`preview` 用惰性 useState 从 store 结果恢复）。④ 只读 `taskSnapshot()` 供 e2e 验证。
+
+**明确不做**：图谱（MapGenerate/MindAssist）、关联探索（Explorer）、实验室（GenPanel）三个板块的同款迁移**本轮不做**，列为后续轮（AGENTS.md §2.3 小步可验证、不四个板块同时开工）；不 push main、不部署、只改不提交、零新依赖；「标签页被完全丢弃后浏览器整页重载」仍会丢内存态（可恢复的只有已落盘的对话历史），这是浏览器行为，如实记录不作保证。
+
+**验证**：四道门全绿（`verify:content`／`typecheck`／421 tests·43 files／`build`）；`scripts/e2e-scan-ask.mjs` **全过**——新增后台保活断言：问一条带 SLOWTEST 标记的问题（假模型晚 2.5 秒才回，留出切路由窗口），客户端切到图谱（组件卸载、不整页刷新）再切回，`taskSnapshot()` 读到任务 `done`、结果含原回答，真鼠标点开对话恢复出的回答与仓库一致；控制台无应用级错误。截图 `docs/evidence/bg-task-survived-{1366,420}.png` 两张目检——桌面与窄屏都显示「切到别的板块再切回来，回答照常完成」的恢复回答。既有扫描问答/整理/讲义 30 项全保持。
+
+**已知缺陷 / 下一步**：① 图谱、关联探索、实验室三板块的同款迁移未做（同一根因，按四板块分轮）；② 「切标签页」路径靠「不主动中止 + readStream 断连转清晰报错」兜底，浏览器内存节省器真正冻结丢弃标签页时的整页重载仍会丢内存态（如实记录）；③ 真实模型（用户 key）下切路由保活未实测（e2e 用假模型）。
+
+---
+
+
+**用户指令**：贴出外部建议截图二（把 agent 的工作方式搬进代码：① 先拆再写、带前节摘要；② 小 agent 循环；③ 检查＋修复；④ agent 做的 demo 当范例放进提示词），指示「要把这种工作方式搬进代码，规定大模型工作方式」。经 A/B 确认选 **A：讲义检查＋重写**。
+
+**先核对（不盲改）**：① 先拆再写＋前节摘要已实现——lab 三步（计划→画图核心→修复，HTML 由 shell.ts 确定性组装）、mindGen（大纲→逐枝＋检查修复轮）、deskLesson（逐节＋`prior_chapters` 前节一句话摘要）；④ 示例进提示词已有——NOTE_GENERATION §10 反模式对照。真正缺的是 ③ 对讲义的**逐节确定性检查与不合格单节重写**。
+
+**声明范围**：`deskLesson.ts` 新增导出函数 `checkSectionDraft(md, ctx)`——① 栏目齐全：`[!problem]`/`[!focus]`/`[!training]`/`[!exercise]` 四必需块都在（认 `+`/`-` 变体，围栏代码块里的标记不计）；② 资源卡 span id 存在：`> [!res]` 必须带 span id 且在清单 `spans` 里，清单无 spans 时任何资源卡不合格；③ 无伪造出处：扫描件页码引用（《name》第 N 页）必须落在该节给定页区间，开头 frontmatter 与正文 h1 章标题不合格。`generateLesson` 每节写完后过检查；有问题的节把问题清单＋该节原文交回模型**重写一次**（多轮消息、书页图不重发），重写后再查取问题更少的一版、残余问题写进 unresolved（保真不丢内容），重写失败保留原节。
+
+**明确不做**：lab/mindGen/exploreAi 不改（已具备拆分与修复轮）；小 agent 循环方案不采用（逐节检查等价覆盖）；契约文档不新写（检查项取自 NOTE_GENERATION R14/§3.5/§5.6）；不 push main、不部署、只改不提交。
+
+**补记上轮漏落盘的 noContinue/8192**：JSON 五步（deskOrganize 合并/片段、deskLesson discover/读页/草稿、deskRewrite）全改 8192 输出上限＋`{noContinue:true}`——截断即报错不拼接（续写会把整个 JSON 重写一遍，拼接出两个 JSON 块必解析失败），chat.test.ts 已加 7 项、四道门全绿，此改法此前未写日志与接龙，本轮一并补记。
+
+**改法**（1 源文件 + 2 测试文件 + 1 e2e 脚本，零新依赖）：`deskLesson.ts` 新增 `SectionCheckCtx`/`checkSectionDraft`（约 50 行），generateLesson 加清单 spans 读取（loadManifest，读不到按无片段处理）与逐节「检查→重写一次→取问题更少的一版」；deskLesson.test.ts 新增 6 项检查判定测试；deskLessonScan.test.ts 的 store/open mock 工厂补 readJson、既有 mock 讲义改栏目齐全版、新增 5 项重写流程测试（重写消息带问题清单与 span 提示、图不重发、重写合格采用、重写仍不合格保留原节＋unresolved、重写失败保留原节、span 在清单通过）；e2e 假模型首写故意漏栏目、重写才合规（isRewrite 判定取最后一条 user 消息），新增 2 项断言（两节各重写一次、预览采用重写版）。
+
+**验证**：四道门全绿——verify:content ✓、typecheck ✓、**421 tests**·43 files ✓、build ✓；e2e `scripts/e2e-scan-ask.mjs` **33/33** 全过（含本轮新增 2 项「检查＋重写」断言：调用序列 [false,true,false,true] 两节各重写一次、预览含问题探讨/思维训练/练习与应用），截图 `docs/evidence/scan-lesson-1366.png` 等 6 张目检正常（预览弹窗显示重写后带栏目的讲义）。
+
+**已知缺陷**：重写只在检查有问题时发生（代价＝该节多一次请求）；检查是确定性启发式（栏目/span/页码），「结构合规但写得不好」的内容质量仍靠提示词 rubric；span 校验按当前清单的 spans 判定（新发现的 web 候选没有片段，资源卡只能引用既有 spans 或改用 [!unsourced]）；真 key 下重写效果待用户实测。
+
+---
+
+## 2026-11-28 · QoderPeng1 · JSON 解析失败自动修复（已完成）
+
+**用户指令**：贴出外部建议截图（针对「模型返回的 JSON 不完整或格式有误」报错逐条给修改建议），指示「修」。
+
+**先核对（不盲改）**：截图建议里前五点本仓库已实现——① 截断续写：`chat()` 内续写循环（MAX_CONTINUE=3，已写部分作 assistant 消息回填 + user 消息续写，两 provider 单测覆盖）；② 输出上限：OUTPUT_CEILING 32K/64K、服务 400 报数字时 learnedCap 记忆回退、思考吃满上限自动放大重试；③ onDelta 全接线：exploreAi/deskLesson/mindGen 均传 onDelta 与步骤名；④ 步骤日志：logCall（step/model/finish/usage/thinking）；⑤ 429 Retry-After 退避。真正缺的只有第六点：JSON **语法损坏**（非截断）时 `extractJson` 硬失败、无修复轮。
+
+**声明范围**：`chat.ts` 新增 `extractJsonWithRepair`——extractJson 失败且原文含花括号时，把原文发给模型按「只修语法（补括号、修转义、删 JSON 前后多余说明），不改任何字段值，不补原文没有的内容，缺失留空」修一次；修复成功用修复结果，修复失败报「模型返回的 JSON 不完整或格式有误，自动修复一次也没修好」；原文不含花括号直接抛原错（模型没输出 JSON，修不了，不浪费一次调用）。接线：deskOrganize（合并/片段 JSON）、deskLesson（discover/读页要点/草稿）、deskRewrite（重写方案）；单测补修复三态与相关 mock 工厂。
+
+**明确不做**：截图建议已实现的五点不动；mindGen 不接（自带检查-修复轮）；deskAsk 与 scannedPdf 目录路线不接（散文非 JSON）；不 push main、不部署、只改不提交。
+
+**改法**（2 源文件 + 3 接线 + 2 测试文件，零新依赖）：`chat.ts` 新增 `extractJsonWithRepair` 与 `REPAIR_JSON_PROMPT`；deskOrganize（finalize 改 async、片段 parseFragments）、deskLesson（discover/读页/草稿）、deskRewrite 共 5 处改用它；deskOrganizeScan/deskLessonScan 的 vi.mock 工厂补该函数；chat.test.ts 新增 4 项。
+
+**验证**：四道门全绿——verify:content ✓、typecheck ✓（曾抓 finalize 变 async 后两处漏 await，已修）、**407 tests**·43 files ✓、build ✓；新 4 项覆盖：合法 JSON 不发起修复（fetch 零调用）、坏 JSON 修复成功（断言修复提示词与原文透传）、修复仍坏报「自动修复一次也没修好」、无花括号直接抛原错不浪费调用。
+
+**已知缺陷**：修复调用只在解析失败时发生（代价＝一次额外小请求）；修复只做语法层（模型若在坏 JSON 里编了新内容，程序分辨不出——提示词已约束「不编内容」，但真 key 下效果待实测）；真 key 下「整理」报错场景的修复效果待用户实测。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 扫描件简化：整理板块全书直发 + 讲义板块模型报节页码（已完成）
+
+**用户指令**：①「整理教材这个板块把全书直接发给大模型，简化流程」；② 讲义面板定位选 **B 方案**——「页码让模型在方案里直接报，程序只验不越界」。
+
+**起因**（三份讲义实测每章只截到开头一段）：真实教材目录条目不是「第 N 章」字面格式时（如「3　静电场中的电介质」），章级识别失效。实测：第 3 章 81–86、第 7 章 242–247、第 5 章 154、第 1/2 章 15–16/50–58——都是「章标题条目 → 目录表下一条目」的一小段，后续节因越出 uses 窄区间 0 图、按标题拟写。根因：整理指令解析 `matchChapters` 有无章条目时的编号前缀聚合兜底，但校验 uses 与逐节定位的 `matchSection` 没有——兜底只做了一半。
+
+**声明范围**：① `deskOrganize` 去目录依赖——删 `scanTocFromFile`/`matchChapters` 调用与选章装箱，扫描件改**整书页图全发**（1100px 长边、≤40 张/条顺序分批、>40 张沿用「分批读片段 → 纯文本合并」；续轮整本书页图每轮重发、此前对话与方案随本轮重发）；`scannedPdf.ts` 删 `matchChapters`/`chapterRefs` 及相关测试；② 契约改 `lessons[].pages: [{from, to}]`（PDF 页码、与 sections 下标对齐、1≤from≤to≤numPages）替代 `uses`，`attachLessonPages` 只验不越界（越界条目置空，该节不带书页图）；③ `deskLesson` 逐节带图改读方案 pages，删 `matchSection` 定位与 uses 校验，`ScanRef` 瘦身为 `{name, file, numPages}`；④ 提示词 `WORKSPACE_ORGANIZE.md` v1.3（整书页图/分批编号/pages 契约/续轮重发，删多章选章与目录清单规则）、`NOTE_GENERATION.md` 逐节书页规则改由方案 pages 提供；⑤ 单测重写 + e2e 重造 + 四道门 + 截图。
+
+**明确不做**：deskAsk 问答板块（仍目录定位、目录提取与 `matchSection` 全保留）；上轮说的「模型反馈缺图、程序自动补发」闭环（等全书直发实测后再议）；OCR；真实供应商 40 张上限实测；不 push main、不部署、只改不提交。
+
+**改法**（4 源文件 + 2 面板 + 3 提示词 + 3 单测 + 1 e2e 脚本，零新依赖）：
+- `scannedPdf.ts`：删 `matchChapters`/`chapterRefs` 与多章解析整段（约 60 行）——目录两条路（书签/视觉前 14 页）与 `matchSection`/`isChapterTitle`/`cn2int`/`parseToc` 只留给问答面板 deskAsk；新增 `pdfFilePages(file)`（复用 `openFileDoc` 缓存，只取 numPages 不渲染）。
+- `deskOrganize.ts` 整文件重写：扫描件附件只 `pdfFilePages` 取页数；`scanRanges(numPages)` 按 40 页切批；>40 页时每批 `renderFilePages(1100px)` 渲染、消息只回「片段 JSON（fragments，range 字段）」，最后一条纯文本按片段合并；≤40 页单条直发（状态「正在发《name》整本书页图（第 1–N 页）」）；每条消息图注「第 [a]–[b] 张依次是 PDF 第 X–Y 页的书页图」+「PDF 页码 = 整本书从第 1 页连续数的页码，不是书页上印的印刷页码」；续轮 `priorLines` 整本书页图照发；契约 `lessons[].pages: (LessonPages|null)[]`（与 sections 下标对齐），`parsePlan` 取整/from≥1/to≥from，`attachLessonPages` 只验 `to ≤ numPages`（越界置 null、无扫描件清空）。
+- `deskLesson.ts`：`sectionScan` 改读 `lesson.pages[i]`（`range` 与 `scans[0]` 齐备才渲染）；≤40 张内联「本节的教材书页」、>40 张先分批读要点再纯文字写正文（文案「本批用于「label」这一节」）；`ScanRef` 瘦身 `{name, file, numPages}`，`chapter`→`label`。
+- `OrganizePanel.tsx`/`LessonPanel.tsx`：续轮文案改「整本书页图每轮重新发」（原「旧书页图不重发」失真）；讲义面板提示改「每节按整理方案里报的页区间发对应书页图（出处页码为 PDF 页码）」；`AiDock.tsx` 无需改（ScanRef 类型自动跟随）。
+- 提示词：`WORKSPACE_ORGANIZE.md` v1.3——整书页图协议（编号/页码定义/分批片段 range/合并/续轮全发/水印），输出契约含 `pages` 示例与「宁可报小不要报大」；`NOTE_GENERATION.md` §5.6 书页来源改由方案 pages 报。
+- 单测：`scannedPdf.test.ts` 删 chapterRefs/matchChapters 用例（deskAsk 用到的匹配函数保留）；`deskOrganizeScan.test.ts` 重写 7 项；`deskLessonScan.test.ts` 重写 6 项。共 32 项扫描相关单测。
+- e2e `scripts/e2e-scan-ask.mjs` 重造整理/讲义支路：40 页单条直发（无目录调用）、续轮重发 40 张带此前对话、84 页 40/40/4+0 分批合并、讲义按方案 pages 逐节发书页（20/10 张）、refine 重写照带图；书签/无书签问答两条路线与水印判定保留原断言。
+
+**验证**：四道门全绿——`verify:content` ✓、`typecheck` ✓、`test` 403/403（43 文件）✓、`build` ✓；e2e 33 项全过（含老浏览器 Map/WeakMap 补丁、目录二维码路线、水印像素断言）；截图 8 张进 `docs/evidence/`（`scan-organize-whole-1366.png`、`scan-organize-batch-1366.png`、`scan-organize-420.png`、`scan-lesson-1366.png`、`scan-lesson-420.png`、`scan-ask-vision-420.png` 等）。
+
+**token 代价（如实）**：① 整理每次整本书页图一次发完：40 页书 1 条消息 40 张图，300 页书 ≈ 8 条页图消息 + 1 条纯文本合并；续轮**整本书页图每轮重发**（不省，这就是「简化流程」的代价，已在界面与提示词中说清）；② 讲义每节按模型所报页区间发书页图，相邻节页区间重叠时重叠页会重复发（页码以模型所报为准、程序只验不越界；「每章只截开头一段」的机制性病根移除——页区间不再依赖目录条目格式）；③ deskAsk 问答保持原样（读目录前 14 页）。
+
+**已知缺陷**：40 张/条为占位上限（真实供应商图片数/单条上限待用户真 key 实测）；一次整理多本扫描件时页数校验按第一本书（多本校验待扩展）；无 key 时整理/讲义照旧降级为标注「示例」的预置内容。
+
+**下一步**：用户换真 key 实测整书直发质量与单条图数上限；「模型反馈缺图、程序自动补发」闭环再议；按本轮约束只改不提交、不 push、不部署。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 扫描 PDF 全工作台化：多章整章页图 + 续轮输入窗口（已完成）
+
+**用户指令**：① 最终效果＝让大模型根据第 1、2、7 章生成讲义：程序先读目录，再把这几个章节的扫描图片发给大模型，大模型根据教材生成讲义——且不只这一次实验，**整个工作台**都要实现；② 大模型可能需要资料补充或进一步指令，需要用户输入窗口；③ 两份指令合并：「讲义正文生成肯定需要带上啊，难道还让用户输入两个指令吗」；④ 单请求图片上限按「1100px 长边、40 张分章」做。
+
+**根因**（对「我要第二章的范围，怎么只截 2.1」）：目录表把「第 2 章」「2.1」「2.2」拍平成平级条目，`matchSection` 命中「第 2 章」后结尾取「下一条页码 −1」——下一条恰好是 2.1，于是只截 49–50 两页。程序里没有「章」的概念，整节范围 = 到下一个条目为止。
+
+**声明范围**：① `scannedPdf.ts` 目录条目章级标记（书签路线带层级深度，视觉路线按「第 N 章」标题模式确定性识别），`matchSection` 章级范围修复（= 基础层，问答顺带受益）；新增 `matchChapters` 指令多章解析（第 1/2/7 章、中文数字、无章条目时按编号前缀聚合整章），多章各得整章范围；② `deskOrganize` 扫描件支路：目录页图 + 点名各章整章页图全发（1100px、单请求 ≤40 张，超出分章逐次请求、程序合并最终方案），续轮签名（历史 + 新材料，不重发旧页图）；③ 整理面板 + 讲义生成面板各加续轮输入窗口（模型按「还缺」提问，用户补指令/资料接着聊）；④ `deskLesson` 扫描接线：整理方案带章节归属（模型标 `uses`、程序按目录校验），逐节生成请求带对应章/节书页图，指令与方案从整理一路带到生成、用户不二次输入；⑤ 提示词：WORKSPACE_ORGANIZE 多章页图/分批/续轮/归属四组规则，NOTE_GENERATION 逐节书页图规则，SCAN_TOC 章级标记；⑥ 单测 + e2e + 四道门 + 截图。
+
+**明确不做**：OCR；真实供应商图片上限实测（阈值先按 40 张写，实测待用户 key）；deskAsk 多章（仍单命中）；不 push main、不部署、只改不提交。
+
+**改法**（4 源文件 + 2 面板 + 1 状态桥 + 3 提示词 + 2 测试文件 + 1 e2e 脚本，零新依赖）：
+- `scannedPdf.ts`：`isChapterTitle`/`topNumber`/`cn2int`（中文数字 1–99）章级标记，`rangeOf` 章条目跳过自身子节、末章到书尾；`matchSection` 章级范围修复；新增 `matchChapters`（第 N 章、枚举、区间三种引用各命名章命中一次，支持中文数字与编号前缀聚合）。
+- `deskOrganize.ts`：`SCAN_BATCH_IMAGES=40`、`SCAN_PAGE_LONG_EDGE=1100`；目录（书签/视觉前 14 页）+ 各章页图装箱 `packBatches`（前置图优先、按章分段）；多批时逐批发图读「片段 JSON（fragments / tocNotes）」，最后纯文本合并「按提示词合并，只输出整理方案 JSON」；每条消息图片从 [1] 起编号、`imageNumbering` 映射回 PDF 页；续轮 `prior` 签名（`## 此前的对话（续轮……）` + 读者指令 + 旧方案 JSON，旧页图不重发）；`attachLessonSources` 严格解析模型 `uses`（与目录 `matchSection` 互验）并可回退。
+- `deskLesson.ts`：`sectionScan` 按节匹配目录、页数须落在 `lesson.uses` 覆盖的章区间（未覆盖不硬发）；≤40 张内联 `## 本节的教材书页`，>40 张先分批读书页要点（`workspace.lesson.i/n.read.k/m`）再把要点随正文请求发出（图不重发）；扫描件进 sources（`scan.` id、origin: user-import、license: 读者自有教材（不公开）、permission: paraphrase-only）；续轮输入进 `user_context.refine_instruction`，有旧稿 → task 改 revise。
+- `AiDock.tsx`：`ScanRef`（文件名/条目表/页数）随整理方案存进面板状态，讲义 tab 读取，用户不二次输入。
+- `OrganizePanel.tsx` / `LessonPanel.tsx`：各加续轮输入窗口——「补充并出方案 / 清空对话重来」与「补充指令 → 按补充重写」，续轮说明文案与 `plan.ask` 块展示。
+- 提示词：`WORKSPACE_ORGANIZE.md` 多章页图五条 + 分批序言与编号契约 + 续轮契约 + `uses`（逐字章标题字符串数组）；`NOTE_GENERATION.md` 逐节书页图规则（页码按消息内编号、只转述不复制、license 对应 permission）；`SCAN_TOC.md` 章级标记；registry 同步注册。
+- 单测：新增 `deskOrganizeScan.test.ts`（7 项：目录复用/章节范围/装箱/`uses` 校验与回退）与 `deskLessonScan.test.ts`（6 项：`sectionScan` 归属/uses 越界跳过/书页 source/读后写分批）。
+- e2e `scripts/e2e-scan-ask.mjs` 扩到 33 项（四轮：多章、续轮、84 页跨批、讲义逐节+按补充重写）。
+
+**验证**：
+- 四道门：`verify:content` ✓／`typecheck` ✓／`test` **407 passed**（43 files，+2 扫描接线测试文件）✓／`build` ✓（仅 pdf.worker 1.18MB 的 chunk-size 警告，非错误）。
+- e2e **33/33**：① 多章——「根据第 1、2 章生成讲义」调用 [14,40]：第 [15]–[34] 张＝第 1 章 15–34 页、第 [35]–[40] 张＝第 2 章 35–40 页，面板出「电磁学讲义：静电场 / 高斯定理」；② 续轮——「第 2 章再核对一遍」调用 [14,40,20]：目录按缓存复用不重读，只新发第 2 章 15–20 张，文本含「此前的对话（续轮」「读者：根据第 1、2 章生成讲义」；③ 84 页大本跨批——[14,40,40,4,0]：三条消息 40/40/4 张（第二条 [1]–[40]＝PDF 41–80 页、第三条 81–84 页），第四条纯文本合并（0 图）含「按提示词合并」+ 已读片段；④ 讲义逐节——静电场节 20 张、高斯定理节 10 张（uses 覆盖校验生效），`scan.` source 与「本节的教材书页」在位；输入「第 2 节的例题换成教材原题」后按钮变「按补充重写」，重写请求 task=revise + refine 指令 + 书页图带齐；四轮控制台零应用错误。
+- 截图 6 张目检正常：`scan-organize-chapters-1366.png` / `scan-organize-batch-1366.png`（合并第 4/4 步提示）/ `scan-organize-420.png` / `scan-lesson-1366.png`（ChangePreview 新建 notes/电磁学讲义.md）/ `scan-lesson-420.png` / `scan-ask-vision-420.png`。
+
+**已知缺陷 / 下一步**：
+- 真实视觉模型（用户 key）下的目录读取、多章页图、逐节讲义与修订质量未实测——e2e 全部用拦截假模型；
+- **token 代价如实记录**：讲义逐节生成每节带本节书页图，同章相邻节页区重叠部分会重发（静电场 20 + 高斯定理 10，其中 25–34 页重发一次）；>40 页的节走先读后写、书页只发一遍；续轮与目录复用靠 `tocCache`（键＝文件名+大小+修改时间）省下重复读目录；
+- deskAsk 多章仍单命中（本轮只受益章级范围）；扫描件「补进笔记」出处写回仍未做；OCR 未做；
+- 只改不提交（未 commit、未 push、未部署）。
+
+## 2026-11-28 · QoderPeng1 · 修复老浏览器 PDF 报错 getOrInsertComputed is not a function（已完成）
+
+**用户报错**（截图）：`this[#methodPromises].getOrInsertComputed is not a function`。
+
+**根因**：pdfjs-dist 6.5.438 直接调用 `Map.prototype.getOrInsertComputed`——TC39 upsert 提案 2025 年才进浏览器，老浏览器没有这个方法。主线程 pdf.mjs 有 9 处（WorkerTransport.#cacheSimpleMethod、CanvasGraphics 渲染路径等），worker 侧 18 处。老浏览器一开 PDF，主线程当场抛这个错。
+
+**声明范围**：① 新增按提案语义的 `Map.prototype.getOrInsertComputed` 补丁（只在没有时补，主线程与 worker 两个入口都先加载）；② pdf.js worker 从「官方 worker 文件按 ?url 资产直发」改为「自建 worker 入口（先补丁、再加载官方 worker 代码）」经 `GlobalWorkerOptions.workerPort` 接入；③ e2e 改造成先删原生方法再跑全链路（模拟用户的老浏览器，把这条回归锁死）。**明确不做**：不降级 pdfjs-dist、不部署、只改不提交。
+
+**改法**（3 新文件 + 2 处接线 + 1 e2e，零新依赖）：
+- 新增 `features/connection/map-upsert-polyfill.ts`：`'getOrInsertComputed' in Map.prototype` 检测，没有才 `Object.defineProperty` 补，语义按提案（已有值直接返回、函数只算一次）。
+- 新增 `features/connection/pdf.worker-entry.ts`：worker 入口，先补丁再 `import 'pdfjs-dist/build/pdf.worker.min.mjs'`（官方 static 块在 worker 环境自动 initializeFromPort，无需其他代码）。
+- `pdf.ts`：静态引入补丁；loader 改并行动态 import `pdfjs-dist` 与 `./pdf.worker-entry?worker`，设 `workerPort = new PdfWorker()`（不再设 workerSrc）。插曲：最初写成 `{ default: lib }` 解构，pdfjs-dist 没有 default 导出，dev 下 lib 是 undefined——e2e 首跑当场抓住，改回命名空间取值。
+- `vite.config.ts`：`worker: { format: 'es' }`——pdf.worker 代码用到 import.meta.url（wasm 路径），iife 出包会炸。
+- 单测新增 `map-upsert-polyfill.test.ts`：删掉原生方法 → 补上 → 语义正确、只算一次。
+- e2e `scripts/e2e-scan-ask.mjs`：`Page.addScriptToEvaluateOnNewDocument` 在任何页面脚本前 `delete Map.prototype.getOrInsertComputed`，全部断言从此在补丁路径上跑；新增 2 项——「原生已删（has:false）」「app 补丁已接上（typeof function）」。
+
+**验证**：
+- 四道门：`verify:content` ✓ ／ `typecheck` ✓ ／ `test` **390 passed**（42 files，+1 补丁单测）✓ ／ `build` ✓。
+- 产物检查：dist 里 worker 包装块 `new Worker('/assets/pdf.worker-entry-*.js', {type:'module'})`，真 worker 块开头就是补丁代码，主 bundle `workerPort=new n`。
+- e2e **18/18**：老浏览器模拟（删原生方法）下，书签/无书签问答、整理支路、水印判定、页图渲染全部照常——补丁路径被整条锁住。
+- 截图重拍目检正常（UI 未动）。
+
+**补记（同日，用户二次报修 `CanvasGraphics[#pathCaches].getOrInsertComputed is not a function`）**：同一个错误换了 receiver——`CanvasGraphics.#pathCaches`（pdf.mjs:9886）与 `#operatorLists`（15498）是 **WeakMap**，worker 侧 `somCache`（43170）也是；本条目第一版补丁只补了 Map.prototype，老浏览器渲染书页图走到 `#pathCaches` 照样抛。**e2e 没抓住的根因如实记录**：老浏览器模拟只 `delete Map.prototype.getOrInsertComputed`，headless Chrome 自带原生 WeakMap 版，链路不炸、断言全过——这是模拟不彻底的假阴性。修法：补丁文件更名 `upsert-polyfill.ts` 同时补 Map 与 WeakMap（`pdf.ts` 与 `pdf.worker-entry.ts` 两个加载点不变，worker 里的 `somCache` 由同一文件覆盖）；单测改名 `upsert-polyfill.test.ts` 增 WeakMap 语义 1 项（对象键、已有值直接返回、只算一次）；e2e 老浏览器模拟改为 **Map 与 WeakMap 两个原生方法一起删**，两项断言改双检查（`{deleted,mapHas,weakmapHas}` 与 typeof 双 function）。四道门全绿（verify:content／typecheck／**391 tests**·42 files／build）；e2e **18/18** 全过。产物检查：worker 块开头即 Map+WeakMap 两段补丁，主 bundle 引用 `WeakMap.prototype`。
+
+**已知缺陷 / 下一步**：补丁现覆盖 Map/WeakMap 两类 receiver（pdfjs 主线程与 worker 的 getOrInsertComputed 调用点已逐处核对，只有这两类）；其余同前——wasm（JPX/JBIG2 图片解码）路径打包后不可用（改前同样不可用，未见回归）；团队版线上站点要用新产物重建发布后老浏览器才生效，部署待用户授权；只改不提交。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 扫描 PDF 四轮：去掉抹水印，改水印模板清单（判定过滤 + 提示词忽略）（已完成）
+
+**用户指令**：①「需要把抹水印这一步取掉」；②「总结常见的水印模板（简洁），让大模型识别到水印文字时能忽略」。用户补充（经确认后执行）：扫描件判定改为「提取文字，忽略水印文字（依靠水印模板）后，计算字数」；**模板不能太宽，优先保证正文不缺失（宁漏勿杀）**；水印剔除只针对文字本身（只删短语字符），不把水印当标题剔除后面的文字；过滤只服务于判定字数统计，不动存盘/发给模型的原文；同一份模板清单两个用途（判定过滤 + 提示词忽略规则），共用一处定义避免漂移。
+
+**为什么不再抹**（上轮代价如实记录的延续）：抹除是「区域抹平」不是「分离文字」——被水印压住的正文会一起消失，真实扫描页上这是不可接受的正文损失。改为页图原样发出、水印交给模型按提示词忽略，正文零损失。
+
+**声明范围**：① 删除整条抹除链路（检测/缓存/矩形计算/渲染后抹平，含 #88 修过的 `textItemBox` 与其回归测试）；② `pdf.ts` 新增 `WATERMARK_PHRASES` 清单、`stripWatermarkPrefix`、`watermarkHint`，`isScan` 字数统计前先剔水印；③ 问答/读目录/整理三条提示词在 `promptFor` 后追加同一条忽略规则。**明确不做**：OCR、真实视觉模型实测、deskLesson 扫描件接线；只改不提交。
+
+**改法**（2 个源文件 + 2 个测试文件 + 1 个 e2e 脚本，零新依赖）：
+- `features/connection/pdf.ts`：`WATERMARK_PHRASES` 10 条完整水印句（仅供个人科研教学使用/内部资料，请勿外传/版权所有，翻印必究……），逐字符精确匹配、长短语在前；`stripWatermarkPrefix(line)` 只认行首/整行出现，短语后紧跟文字（`WM_WORD` 判定，如「内部资料室使用说明」）就整行不动——宁漏勿杀；命中则只删水印短语与紧跟标点（`WM_TAIL`），其余字符一律不动；`watermarkHint()` 由同一份清单生成「水印不是正文：识别到这类字样时忽略它，不要引用，不要写进回答或讲义」；`isScan` 改为 `p.split('\n').map(stripWatermarkPrefix).join('\n').trim().length >= 50` 后计数。
+- `features/connection/scannedPdf.ts`：删 `pickWatermarkStrings`/`detectWatermarks`/`textItemBox` 与文档级缓存，`renderOne` 只渲染出 JPEG（渲染→cleanup→导出），页图原样发给模型。
+- `features/workspace/deskAsk.ts`、`deskOrganize.ts`：`promptFor` 后 `prompt.text = \`${prompt.text}\n\n${watermarkHint()}\``——问答三分支、读目录、整理共用同一条规则，与判定过滤同源不漂移。
+
+**验证**：
+- 四道门：`verify:content` ✓ ／ `typecheck` ✓ ／ `test` **389 passed**（41 files；scannedPdf 删 7 项抹除测试，exploreAiScan 增 8 项——剔水印 4 项含「内部资料室」不动与 SAMPLE-WATERMARK 不动、判定字数 3 项、忽略规则 1 项；deskAskScan 系统提示词断言改含「水印不是正文」）✓ ／ `build` ✓。
+- e2e `scripts/e2e-scan-ask.mjs` **16/16**：删「对照组找字位→实验组像素全变底色」2 项（抹除已不存在），增 3 项——页图原样发出、水印字还在图里（`renderFilePages` 出图 grid 采样 dark=23，交给模型按提示词忽略）；问答路线读目录与回答两条系统提示词都含「水印不是正文」；整理支路最后一条调用系统提示词同样含忽略规则。既有 13 项全部保持通过（书签路线只发 1 页、问答 [14,10]、整理 [14,10,14,24]、pdfscan 判定、出处映射第 25/32 页、控制台零应用级错误）。
+- 截图 `docs/evidence/scan-ask-vision-{1366,420}.png`、`scan-organize-{1366,420}.png` 重拍目检正常。
+
+**已知缺陷 / 下一步**：水印短语只认行首/整行，页中斜排水印、一行多短语、短语带页码后缀等都不剔除（宁漏勿杀，代价是这些水印字仍计入判定字数）；真实教材水印样式与真实视觉模型下的忽略效果未实测；deskLesson 扫描件接线、扫描件「补进笔记」仍待后续轮；只改不提交。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 扫描 PDF 三轮：页图去水印 + 扫描件判定统一「一页 ≥50 字」（已完成）
+
+**用户指令**：①「第一步：图片识别去水印」；②「第二步：条件统一使用为：一页要抽出 ≥50 个字才算有正文，否则作为图片扫描件处理」。
+
+**根因**（对用户「不是改好了吗？先回答出现问题原因」的回答）：问答支路早用 `isScan`（≥50 字规则），所以截图里问答正常；但整理面板的 `readScanAttachment`（及关联探索的 `readAttachment`）沿用「有没有任何文字」的旧判定——电磁学.pdf 每页文本层只有「仅供个人科研教学使用！」一行水印（远不足 50 字），被当成有文字层的普通 PDF，`organizeContent` 只把前 8 页抽出的水印文字发给模型 → 模型只能答「第 1–8 页基本空白只有水印，第 9 页起完全没有可读正文」。三个判定点不一致是根因，水印文本层是触发器。
+
+**声明范围**：① 书页渲染成图前自动检测并抹掉水印（几乎每页都出现的短文本），只把干净的页图发给模型；② 扫描件判定统一为 `isScan`（一页 ≥50 字才算有正文）——`readAttachment`、`readScanAttachment`、`gatherContext`（deskAsk 经它）从此同一条规则。**明确不做**：OCR、真实模型质量实测、deskLesson 扫描件接线；只改不提交。
+
+**改法**（2 个源文件 + 2 个测试文件 + 1 个 e2e 脚本，零新依赖）：
+- `features/connection/scannedPdf.ts`：新增导出 `pickWatermarkStrings(hits, sampled)`（抽 min(20, 总页数) 页文本层、逐页去重统计，≥80% 页出现 + 长度 2–40 + 带字母或汉字才当选）与 `textItemBox`（文本项 transform 四角纯矩阵外接矩形，旋转文本也成立）；`detectWatermarks` 按文档 WeakMap 缓存只算一次；`renderOne` 渲染后把命中水印串的文本项区域抹成本页底色（取框外一像素颜色补底，读不出文本层就不抹），抹完再 `cleanup`、出 JPEG。
+- `features/connection/exploreAi.ts`：`readAttachment` 与 `readScanAttachment` 的「没有文字层」判定统一改为 `isScan(pages)`（电磁学水印款从此正确走 pdfscan）。
+
+**验证**：
+- 四道门：`verify:content` ✓ ／ `typecheck` ✓ ／ `test` **388 passed**（41 files，较上轮 +11：scannedPdf 水印挑选/外接矩形 7 项新增——含本轮补的「带字号文本不放大」回归项 + exploreAiScan 判定统一 4 项新增）✓ ／ `build` ✓。
+- e2e `scripts/e2e-scan-ask.mjs` 扩到 **17/17**（合成 PDF 增标准字体对象与水印文本层，`buildPdf` 第三参）：新增 4 项——每页只有 16 字水印仍判扫描件（probe scan:true）、`readScanAttachment` 返回 pdfscan、对照组（不抹直接渲染）深色像素成片确认水印字真画得出、实验组（`renderFilePages` 出图）水印字每个深色像素都变成本底色（对照图逐像素找字位，去水印图同点位逐一核对，不再依赖文本项几何）。既有 13 项全部保持通过（问答 [14, 10]、整理 [14, 10, 14, 24] 等不变——整理支路因统一判定改走 pdfscan 分支，正是用户报的 bug 路径，现在被 e2e 锁住）。
+- **e2e 抓出一个真 bug**：`textItemBox` 把 pdf.js 文本项的 `width/height`（已是文本空间尺寸、已含字号）当字形坐标套进带字号的 transform，宽高被再放大一遍——18pt 水印外接矩形算成 3528×324（实际 196×18），抹除矩形远超文字本身。合成页是纯色底所以「碰巧看不出」，**真实扫描页会被抹掉大块正文**。修复：只取矩阵方向（基线/字高单位向量），不重复乘缩放；补回归测试；e2e 对照组字盒中心采样点（1824,372）落在 300×400 画布外正是这个 bug 的读数，改为逐像素采样后锁死。
+- 截图 `docs/evidence/scan-ask-vision-{1366,420}.png`、`scan-organize-{1366,420}.png` 重拍目检正常。
+
+**已知缺陷 / 下一步**：水印抹除是「区域抹平」不是「分离文字」，被水印压住的正文一起消失（对扫描件页图喂模型是可接受代价，已记在代价注释）；几乎每页重复的页眉、短书名也会被当水印抹掉（冗余内容）；水印串每页有细微变化（页码后缀等）时只抹完全一致的串；deskLesson 逐节生成仍不读扫描件书页图（#87 已记）；真实教材水印样式与真实视觉模型质量未实测；只改不提交。
+
+---
+
+## 2026-11-28 · QoderPeng1 · 扫描 PDF 二轮：去 8 页上限 + 整理支路页转图（已完成）
+
+**用户指令**：①「8 页的上限需要去掉，按照实际需求把对应章节的图片发送给大模型识别」；②「『整理』功能也要实现对 PDF 扫描件的识别」。用户同时指正：上一轮日志里「讲义生成（deskLesson，属 #81 在制品）的接线」说法不准——#82 已更正 #81 完成，deskLesson 逐节生成本体早已做完；没做的只是「把扫描件支路接进整理/讲义生成」这条线。根因核实（对用户问题的回答）：整理这条路只传文字——`readAttachment` 只抽 PDF 文本层，抽不出就当 binary 附件；`organizeContent` 从不把 PDF 页渲染成图。chat() 本身支持图片，缺的是整理这条路没构造图片消息。
+
+**声明范围**：①去掉问答与整理里的章节页数上限（整节全发，到下一节为止，末节到书尾）；②整理面板接扫描件支路——扫描版 PDF 附件读目录（书签优先，否则视觉模型读前 14 页图）→ 发目录页图 + 命中章节整节页图（无上限）→ 讲义目录方案。**明确不做**：讲义生成（deskLesson，已由 #82 完成本体）与扫描件的接线、关联探索的扫描件支路、OCR；只改不提交。
+
+**改法**（9 个文件，仍零新依赖）：
+- `scannedPdf.ts`：删 `MAX_SECTION_PAGES`；`ScanToc` 增 `numPages` 与 `tocPages`（vision 路线复用已渲染的目录页图）；`matchSection(q, entries, numPages?)` 末节发到书尾；打开文档拆出 `openDocFromData`（按缓存键）并新增 File 源：`renderFilePages(file, from, to, longEdge)`、`scanTocFromFile(model, store, file, signal)`；导出 `TOC_SCAN_PAGES`。
+- `deskAsk.ts`：`matchSection` 传 `toc.numPages`（问答同样去掉上限）。
+- `exploreAi.ts`：`Attachment` 增 `pdfscan` 附件（扫描版 PDF，带原文件）；新增 `readScanAttachment`——有文字层照旧 `pdf`，无文字层标 `pdfscan`（关联探索仍用 `readAttachment`，行为不变）。
+- `deskOrganize.ts`：新增扫描块流程 `buildScanBlocks`/`scanBlockText`——逐份 scanToc → 前 14 页目录图（vision 路线直接复用 `tocPages`，outline 路线现渲染）→ 整理要求经 `matchSection` 命中章节则渲染整节页图（1400，无上限）；图片接在正文后按顺序连续编号，文字块写清「第 [n] 张是 PDF 第几页」与程序读出的目录；`deskOrganize` 增 `onStatus` 进度回调。
+- `OrganizePanel.tsx`：`addFiles` 换 `readScanAttachment`，chip 标「（扫描版）」，进度经 `onStatus` 显示（正在读目录/正在渲染某节书页）。
+- `prompts/WORKSPACE_ORGANIZE.md` v1.1：新增「扫描版书页图」五条规则（章名以书页图与程序目录为准、页码以程序说明为准、引用按 [n]、看不清写进 stillMissing、扫描件不放进 moves 改名）；硬规则 5 改为只对加密/损坏附件说「只看到文件名」。
+
+**验证**：
+- 四道门：`verify:content` ✓ ／ `typecheck` ✓ ／ `test` **377 passed**（40 files，较上轮 +5：deskOrganizeScan 4 项新增 + scannedPdf 上限断言重写）✓ ／ `build` ✓。
+- e2e `scripts/e2e-scan-ask.mjs` 扩到 **13/13**（含整理支路 4 项新断言，假模型 + 自造扫描件 PDF）：无书签问答调用由 [14, 8] 变 [14, 10]（整节 25–34 页全发）；整理支路——DOM 注入 PDF 附件 → chip 标「扫描版」→ 调用序列 [14, 10, 14, 24]（前两次是问答的；整理先 14 页目录调用，再 24 张书页调用 = 14 目录页 + 整节 10 页）→ 讲义目录显示「电磁学讲义：静电场 / 高斯定理」→ 控制台零错误。截图 `docs/evidence/scan-organize-{1366,420}.png` 目检正常（进度提示「正在渲染《电磁学.pdf》「第 1 章 静电场」的书页…」在位）。
+- 上限去除后书签路线仍只发 1 页（1.4 节只有 1 页），行为不变。
+
+**已知缺陷 / 下一步**：整节全发意味着长章节（几十页）的 token 消耗按实际节长走，真实电磁学教材上「问第 1 章」会发几十张图——用户明确要求去上限，代价如实记录；真实视觉模型（用户 key）读目录与按页问答/整理质量未实测；整理产出的讲义目录落盘后，「生成讲义」逐节写正文时 deskLesson 仍只读文字检索、不读扫描件书页图，这条接线待下一轮；「补进笔记」对扫描件出处仍给「无出处」提示；只改不提交。
+
+**用户指令**：修改代码，让大模型能识别扫描图片。基本思路：用户提出需求时，先识别目录，找到 PDF 文档对应页码，再把对应页的图片交给大模型识别，减少识别全书所需的 token 消耗。
+
+**声明范围**：本轮做「学习工作台 · 问答」的扫描件支路——工作区里的 PDF 抽不出文字层（扫描件）时：① 程序读目录（PDF 书签优先，没有就让视觉模型读前 14 页书页图，一次性建好「节 → 页码」表并缓存）；② 用户的问题与目录条目做确定性匹配，定位章节；③ 把该章节的书页渲染成图片（最多 8 页）随问题发给模型，出处按图片编号 [n] 映射回页码。**明确不做**：讲义生成（deskLesson，属 #81 在制品）的接线、OCR 打包、语义检索；只改不提交。
+
+**改法**（11 个文件，零新依赖——pdf.js 已随包引入、chat() 已支持图片）：
+- `features/connection/scannedPdf.ts`（新）：目录提取（`doc.getOutline()` 书签优先；没有就让视觉模型读前 14 页渲染图，正文起始页 printed→PDF 页偏移换算 + 无印刷页码条目按邻居插值）、章节匹配（编号相等 +100、编号前缀按深度加权 +40×节数、CJK 二元组重合、子串加分；阈值随问题长度 2/4）、`renderPages`（pdf.js 渲染成 JPEG 图，答案页长边 1400 / 目录扫描 1100，最多 8 页）、`parseToc` 校验（不足 2 条、无正文起始页、换算页码落出书外、全无页码 → ModelError）。文档与目录表按 `路径:hash|大小` 缓存。
+- `features/connection/pdf.ts`：导出 `pdfjsLib()`，新增 `isScan(pages)`（无文字页占比阈值判断扫描件）。
+- `features/connection/exploreAi.ts`：`gatherContext` 检测扫描件，`ExploreContext.scanned` 记录；`STOP` 词表导出复用。
+- `features/workspace/deskAsk.ts`：三条支路——正常检索 / 扫描命中（问题+书页图，出处 [n] 映射回 PDF 页码）/ 扫描未命中（目录列表随问题发模型）；`workspace.ask.scan` / `workspace.ask.scan-miss` 两个步骤名接线。
+- `prompts/WORKSPACE_ASK.md`：补「扫描版书页」回答规则（按 [n] 引用、只按程序给的映射写第 N 页、公式当数学看、「看不清」不得编造）。
+- `prompts/SCAN_TOC.md`（新）+ `prompts/registry.json` + `ai/prompts.ts`：`workspace.scan-toc` 提示词注册（只给 JSON、目录条目按序、印刷页码看不清就不给）。
+- `features/connection/scannedPdf.test.ts`（新，15 项）+ `features/workspace/deskAskScan.test.ts`（新，4 项）+ `explore.test.ts` 补 `scanned` 字段。
+
+**验证**：
+- 四道门：`verify:content` ✓ ／ `typecheck` ✓ ／ `test` **372 passed**（39 files，较上轮 +19：scannedPdf 15 + deskAskScan 4）✓ ／ `build` ✓。
+- 新增 `scripts/e2e-scan-ask.mjs`（headless Chrome + CDP，仿 e2e-fix83，自造两份合成 PDF + 假视觉模型拦截）：书签路线（4 页、3 条书签）问「1.4 高斯定理」→ 只发 1 页图、出处 [1] 第 2 页；无书签路线（40 页扫描件）→ 第一次调用带 14 页目录图、第二次带 8 页正文图（封顶生效），出处映射回 第 25 / 第 32 页；控制台零错误。截图 `docs/evidence/scan-ask-{outline,vision}-1366.png`、`scan-ask-vision-420.png`（桌面 + 窄屏）目检正常。
+- 假模型回答按 [1][8] 引用 → 界面出处 [n] 映射回页码、文件树显示 书/电磁学.pdf，全部断言 8/8 通过。
+
+**已知缺陷 / 下一步**：真实视觉模型（用户自己的 key）读目录的 JSON 质量、真实扫描教材（电磁学）的目录匹配与公式理解未实测（无 key 不测真模型）；视觉目录与按节匹配只覆盖章节级定位，节内具体页定位（问题指向某页某图时）未做；讲义生成（deskLesson）与扫描件支路未接线，属 #81 在制品；「补进笔记」对扫描件出处（fileId 为空）目前给出「无出处」提示，扫描件问答写回讲义未做；只改不提交。
+
+---
+
+## 2026-11-27 · QoderWang2 · 实验室「字体不兼容」修复：模型文字改系统字体
+
+**用户指令**：预览站点的实验室页仍存在字体不兼容问题（截图：「双纽线：两瓣从哪来」讲解页上一行混着两种字形），要求修改。
+
+**根因**：违反本仓 R7（#83 日志：「模型生成的文字一律用系统字体」）。实测三个子集字体的 cmap：vein-text.woff（霞鹜文楷，1184 字）无「瓣、尼、卵」，vein-display.woff（小薇，1162 字）无「瓣」，vein-title.woff（1151 字）无「瓣、：」——模型文字里的「两瓣」「卡西尼卵形线」逐字回落到系统字体，与子集楷体的其余字混排。屏幕上的违例面全在 CSS：`.lab-gen-plan`（计划/讲解，整块模型文字）用 `var(--font-text)`；`.lab-bar-name`（生成时=模型标题）与 `.lab-bar-ask`（用户随手写的问题）用 `var(--font-display)`；`.lab-gen` 脚注复用 `.lab-caption`（楷体，内容=模型的 see/caveat），见 [lab.css](apps/web/src/styles/lab.css)。
+
+**修法**（只动 styles/lab.css）：`.lab-gen-plan`、`.lab-bar-name`、`.lab-bar-ask` 三处改 `var(--font-ui)`；新增 `.lab-gen .lab-caption { font-family: var(--font-ui); }`——预置实验页脚注（人工核对文字）仍保留楷体不动。
+
+**验证**：
+- 四道门：`verify:content` ✓ ／ `typecheck` ✗（当时 3 处报错与本轮无关：工作区里 deskAsk/deskOrganize/deskRewrite 三个文件带有 APIyhf 轮次的 chat 六参数接线，本仓 chat.ts 无此签名——随同步轮补齐 chat.ts，见下条，现已转绿）／ `test` **341 passed** ✓ ／ `build` ✓。
+- 新增 `scripts/e2e-fontfix.mjs`（headless Chrome + CDP，仿 e2e-fix83）：打开本地「光合作用」预置实验页，断言 `.lab-bar-name`／`.lab-bar-ask` 计算字体不再含 Vein、样式表 `.lab-gen-plan`／`.lab-gen .lab-caption` 均解析为 `var(--font-ui)`、控制台零错误；桌面 1366 + 窄屏 420 截图 `docs/evidence/fontfix-{1366,420}.png` 目检正常。
+
+**已知缺陷 / 下一步**：模型真实生成页无法无 key 复现（GenPanel 无 key 即返回 null），生成文章区的最终观感待部署后实测；入口问候语 `.lab-bubble p` 仍用展示字体，工作区名含子集外字符时会回落，属展示设计、本轮未动；三文件与同步轮（见下条）一并解决；提交/推送/部署待用户授权（未提交）。
+
+---
+
+## 2026-11-27 · task/api-output-limit 剩余项 · 拆分生成 / 检查修复 / 用量日志 / 429 / 进度接线
+
+**声明范围**：上一轮 PR #10 只改了 `ai/chat.ts`，这一轮解决问题清单里剩下的部分：
+(1) 思维导图整图 JSON 拆成「先大纲、再逐枝」；(2) 核对不过的枝回喂模型修一轮；
+(3) 每次调用记 finish_reason / usage / 步骤日志；(4) 429 按 Retry-After 重试；
+(5) 各调用点接 onDelta 进度与步骤名。**明确不做**：思考参数开关、prompt 缓存、
+便宜/强模型分工、费用上限与并发（清单「配额与成本」只做 429 重试）；只改不提交。
+
+**改法**（17 个文件，全部留在工作区，未提交）：
+- `ai/chat.ts`：每次调用一行日志
+  `[vein-ai] step=… model=provider|model round=… finish=… max_tokens=… in=… out=… thinking=… chars=…`，
+  key / baseUrl / 消息内容绝不出现；429 最多重试 2 次，按 Retry-After（秒数或 HTTP 日期，缺省 2s，上限 30s，可中断）。
+- `features/atlas/mindGen.ts`：整图 JSON 拆成 大纲（title/rootText/branches 3–7 枝）→ 逐枝（每枝只带与本枝相关的笔记片段，BRANCH_NOTE_BUDGET 12_000）→ 合并 → checkOutput 核对 → 修复轮（违规明细回喂，一轮为限；模型改不了就按 checkOutput 的删除兜底）。`updateMind` 走单轮不改。
+- 进度接线：`exploreAi`（300ms 节流，Progress 加 chars/thinking）、`deskLesson` / `deskAsk` / `deskRewrite` / `deskOrganize`（onDelta）、`MapGenerate` / `MindAssist` / `ConnectionPage` / `LessonPanel` / `AiDock` / `FileViewer` / `OrganizePanel`（展示「已写 N 字（思考 M 字）」）。
+
+**验证**：`npm run verify:content` ✓；`typecheck` ✓；`test` **353 passed**（37 files；
+`stream.test.ts` 补 finish/usage 断言，`chat.test.ts` 新增 429 重试 2 项 + 日志隐私 1 项，
+`mindGen.test.ts` 端到端改为 大纲→枝→修复 三轮并新增大纲为空 / 枝无内容的失败路径）✓；`build` ✓。
+**未用真实 key 实测**：拆分与修复轮的提示词效果、HTTP 日期式 Retry-After 均未实测；
+进度 UI 在无模型时看不到动态效果。
+
+**已知缺陷**：修复轮只修第一层枝的违规，枝内子树的问题靠 checkOutput 删除兜底；
+无 key 路径（预置示例 / 提示接模型）未单独过 UI 截图。
+
+**下一步**：真实 key 实测大纲→逐枝→修复全流程并截图；lab 画图核心的长 JSON 输出也改成同类拆分。
+
+**同步进 Knowledge_Vein_Qoder-main（2026-11-27 夜，用户指令「以 APIyhf 为准，把 Knowledge_Vein_Qoder-main 和它同步」）**：本条目所述 17 个代码文件连同改动整体并入该仓工作区（涵盖下一「外部 PR」条目的 committed 改动）；Knowledge 端本轮字体修复（lab.css）、`scripts/e2e-fontfix.mjs`、`docs/evidence/fontfix-*.png` 保留，并回拷 APIyhf 使两仓工作区一致。Knowledge 复跑四道门：`verify:content` ✓ ／ `typecheck` ✓ ／ `test` **353 passed** ✓ ／ `build` ✓；`e2e-fontfix` 5 项断言复跑通过。两仓均未提交。
+
+---
+
+## 2026-11-26 · 外部 PR · 模型输出上限与续写（`ai/chat.ts`）
+
+**问题**：接 API 生成长内容时常报「模型的回答太长，续写几次后仍未写完」。
+
+**根因**：
+1. Anthropic 分支一被截断就 `break` 报错，从不续写。理由「新模型不接受预填」不成立：续写追加的最后一条是 user 消息，不是预填。
+2. 思考型模型（DeepSeek 思考模式、通义思考模式、Claude 新模型）的思考计入 `max_tokens`。各调用点按正文长度给 4096/8192，思考就能吃光上限：正文一个字没写就被截断，续写既没有断点，又会把思考重做一遍，三轮全耗在这上面。
+3. 多数调用点没传 `onDelta`，走的是非流式，上限不敢放高。
+
+**改法**（只改 `apps/web/src/ai/chat.ts`，调用点不动）：
+- 一律流式请求；没传 `onDelta` 时进度回调为空操作。服务不理会 stream、照样回 JSON 的分流保留。
+- 实际请求的上限取 `max(调用方值, OUTPUT_CEILING)`：Anthropic 64000，OpenAI 兼容 32768。调用方的值只作下限。上限只是天花板，没写出来的 token 不计费。
+- 服务因上限过高回 400（正文提到 max_tokens 之类）时，按报错里给出的数字重试；找不到数字就退回调用方原值。这个上限按「provider|baseUrl|model」记在内存里，同一页面后续请求不再试错。与上限无关的 400 照旧直接报错。
+- Anthropic 也走续写。
+- 截断时正文为空（思考用光额度）：不续写，把上限翻倍重来；已经到了这个模型的上限，就如实报「全用在思考上」，不再空转。
+
+**验证**：`typecheck` ✓；`test` **348 passed**（37 files；`chat.test.ts` 新增 7 项：Anthropic 续写、默认流式与上限、400 按报错数字回退并记住、无数字退回原值、无关 400 不重试、思考吃光后放大重来、到顶如实报错）✓；`build` ✓。**未用真实 key 实测**：各家对过高 `max_tokens` 的报错措辞是按公开文档推断的，回退逻辑需要用 DeepSeek、通义、Kimi 的真实 key 各跑一次确认。
+
+**未做 / 建议下一步**：把整篇一次写完的调用（lab 画图核心、思维导图 JSON）改成「先大纲、再逐段」；JSON 输出不适合靠续写拼接。每次调用记下 `finish_reason` 和 usage，看清是哪一步超的限。
+
+---
+
 ## 2026-11-26（夜七）· QoderWang2 · 验收修复五项交付（#83）
 
 **用户指令**：验收单「主流程能跑通，但发布前要修：1 写入后撤销消失（严重，违 AGENTS.md §1 第 4 条）、2 预览操作栏在屏幕外（1366 宽笔记本 footer top 839px vs 可视约 800px）」；建议修「3 实验室讲解栏公式不渲染、5 示例工作区写入后文件栏看不到新文件」；第 4 条用户拍板「让 Qoder 按原决定接入博查」（搜索 key 可选、博查为默认），并指出此前「搜索引擎跨域被拦」的说法与其实测相反。6（GitHub 无令牌额度）/7（逐节重发提示词）本轮不做。用户自己修了 `styles/shell.css`（设置关闭 ✕），本轮不碰。

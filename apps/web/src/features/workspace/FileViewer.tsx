@@ -112,6 +112,7 @@ function NoteView({
   const readRef = useRef<HTMLDivElement>(null);
   const [sel, setSel] = useState<{ text: string; x: number; y: number } | null>(null);
   const [rewriting, setRewriting] = useState(false);
+  const [rwP, setRwP] = useState<{ chars: number } | null>(null);
   const [rw, setRw] = useState<{ cs: ChangeSet; controller: { before: Record<string, string | null>; apply: () => void; undo: () => void } } | null>(null);
 
   useEffect(() => {
@@ -296,8 +297,9 @@ function NoteView({
     const before = text;
     setSel(null);
     setRewriting(true);
+    setRwP(null);
     try {
-      const res = await deskRewrite(model, ws, selection, '', '', instruction);
+      const res = await deskRewrite(model, ws, selection, '', '', instruction, undefined, (p) => setRwP({ chars: p.text.length }));
       if (res.status !== 'ok') {
         onStatus(res.reason);
       } else {
@@ -311,6 +313,7 @@ function NoteView({
     } catch (e) {
       onStatus((e as Error).message);
     }
+    setRwP(null);
     setRewriting(false);
   };
 
@@ -367,7 +370,7 @@ function NoteView({
           disabled={rewriting}
         >
           <Icon name="edit" />
-          {rewriting ? '改写中…' : 'AI 改写'}
+          {rewriting ? `改写中${rwP && rwP.chars > 0 ? `，已写 ${rwP.chars} 字` : '…'}` : 'AI 改写'}
         </button>
       )}
       <ChangePreview

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ModelError } from '../../ai/chat';
+import { beginTask, clearTask, setTaskResult, stopTask, taskSnapshot, useTask, type TaskProgress } from '../../app/taskStore';
 import type { WorkspaceStore } from '../../store/types';
 import { usePrefs, useT } from '../../ui/prefs';
 import type { GraphLike } from '../atlas/mindDoc';
 import { Md } from '../connection/md';
-import { generateViz, loadRun, repairViz, saveRun, wrapHtml, type GenInput, type GenProgress, type GenRun } from './generate';
+import { generateViz, loadRun, repairViz, saveRun, wrapHtml, type GenInput, type GenPlan, type GenProgress, type GenRun } from './generate';
 import { capOf, phetUrl } from './toolCaps';
 
 /**
@@ -17,7 +18,36 @@ export type Outcome = { ok: true; warnings: string[] } | { ok: false; errors: st
 
 const AUTO_REPAIRS = 1;
 
+/** GenProgress → 后台任务的 TaskProgress：实验室用 stage 记步骤名（step 留给关联探索的数字步） */
+const toTaskProgress = (p: GenProgress): TaskProgress => ({
+  label: p.label,
+  chars: p.chars,
+  thinking: p.thinking,
+  stage: p.step,
+  plan: p.plan,
+  tool: p.tool,
+  tail: p.tail,
+});
+
+/** 后台任务的 TaskProgress → 实验室进度 */
+const toGenProgress = (p: TaskProgress | null): GenProgress | null => {
+  if (!p) return null;
+  return {
+    step: (p.stage as GenProgress['step']) ?? 'read',
+    label: p.label,
+    plan: p.plan as GenPlan | undefined,
+    tool: p.tool,
+    chars: p.chars,
+    thinking: p.thinking ?? 0,
+    tail: p.tail ?? '',
+  };
+};
+
+/** 修复会复用同一 run.id、只递增 repairs，状态（running/ok/failed）也会变：这三样一起才唯一标识一版 */
+const versionOf = (r: GenRun) => `${r.id}:${r.repairs}:${r.status}`;
+
 export function GenPanel({
+  id,
   q,
   requested,
   runId,
@@ -26,6 +56,8 @@ export function GenPanel({
   onRun,
   onAuto,
 }: {
+  /** 工作区 id：后台任务按它区分不同工作区的生成 */
+  id: string;
   q: string;
   requested: string | null;
   runId: string | null;
@@ -39,82 +71,95 @@ export function GenPanel({
   const { model, lang } = usePrefs();
   const t = useT();
   const [run, setRun] = useState<GenRun | null>(null);
-  const [progress, setProgress] = useState<GenProgress | null>(null);
-  const stage = progress?.label ?? null;
-  const startedAt = useRef(Date.now());
-  const [failure, setFailure] = useState<string | null>(null);
-  const abort = useRef<AbortController | null>(null);
+  const [localFailure, setLocalFailure] = useState<string | null>(null);
   const current = useRef<GenRun | null>(null);
   current.current = run;
 
-  const input = (): GenInput => ({ model, store, graph, q, requested, lang, signal: abort.current?.signal, onProgress: setProgress });
+  const taskId = `lab:${id}`;
+  const task = useTask(taskId);
+  const running = task?.status === 'running';
+  const taskDone = task?.status === 'done' ? (task.result as GenRun | null) : null;
+  const taskError = task?.status === 'error' ? (task.error ?? '') : null;
+  const progress = running && task ? toGenProgress(task.progress) : null;
+  const stage = progress?.label ?? null;
+  const failure =
+    localFailure ??
+    taskError ??
+    (task?.status === 'stopped' ? t('已停止生成。可以改一下问题再试，或换一个更快的模型。', 'Generation stopped. Rephrase and try again, or switch to a faster model.') : null);
 
-  const persist = async (r: GenRun) => {
+  const genInput = (signal: AbortSignal | undefined, onProgress: (p: GenProgress) => void): GenInput => ({ model, store, graph, q, requested, lang, signal, onProgress });
+
+  const applyRun = async (r: GenRun) => {
     setRun(r);
     current.current = r;
+    // 沙箱把 running 推进到 ok/failed 后也同步给后台任务仓库：切路由回来读到的仍是最新状态，不用重跑沙箱
+    setTaskResult(taskId, r);
     if (store) await saveRun(store, r).catch(() => undefined);
     onRun(r);
   };
 
-  // 打开历史里的一次：从工作区读回；没有就现场生成。
-  // 请求控制器由这次 effect 自己建、自己在清理时取消：组件重新挂载（开发模式的 StrictMode 会模拟一次）时，
-  // 旧请求被取消、新的一次照常开始，不会卡在半路。
+  // 生成：新问题进来才跑。任务在后台跑或刚出结果（地址里正是这一次）时，交给下面的恢复 effect，不重跑。
   useEffect(() => {
     // 刚生成完、地址里写上了这次的 id：就是眼前这一次，不重读、不重跑
     if (runId && current.current?.id === runId) return;
-    const ctrl = new AbortController();
-    abort.current = ctrl;
-    setFailure(null);
+    const existing = taskSnapshot()[taskId];
+    if (existing?.status === 'running') return;
+    if (existing?.status === 'done' && runId !== null && (existing.result as GenRun).id === runId) return;
+    // 其余情况（没有任务 / 结果地址变了 / 出错 / 已停止）：清掉旧任务，重新载入或生成
+    clearTask(taskId);
+    setLocalFailure(null);
     setRun(null);
-    setProgress(null);
-    startedAt.current = Date.now();
     void (async () => {
       if (runId && store) {
         const saved = await loadRun(store, runId);
-        if (ctrl.signal.aborted) return;
         if (saved) {
           setRun(saved);
           onRun(saved);
           return;
         }
-        if (!model.apiKey) return setFailure(t('这次生成的记录不在当前工作区里了。', 'This generated result is no longer in the workspace.'));
+        if (!model.apiKey) return setLocalFailure(t('这次生成的记录不在当前工作区里了。', 'This generated result is no longer in the workspace.'));
       }
       if (!model.apiKey) return;
+      const h = beginTask(taskId, 'lab', t('正在生成', 'Generating'));
       try {
-        const r = await generateViz(input());
-        if (ctrl.signal.aborted) return;
-        setProgress(null);
-        await persist(r.tier === 'embed' ? { ...r, status: 'ok' } : r);
+        const r = await generateViz(genInput(h.signal, (p) => h.progress(toTaskProgress(p))));
+        h.done(r.tier === 'embed' ? { ...r, status: 'ok' } : r);
       } catch (e) {
-        if (ctrl.signal.aborted || (e as Error).name === 'AbortError') return;
-        setProgress(null);
-        setFailure(e instanceof ModelError ? e.message : `生成失败：${(e as Error).message}`);
+        if ((e as Error).name === 'AbortError') return;
+        h.fail(e instanceof ModelError ? e.message : `生成失败：${(e as Error).message}`);
       }
     })();
-    return () => ctrl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, q, requested, store]);
 
+  // 恢复：任务出结果（同屏完成或切路由回来），把结果落成本地 run、存进工作区、告诉外面
+  useEffect(() => {
+    if (!taskDone) return;
+    if (current.current && versionOf(current.current) === versionOf(taskDone)) return;
+    void applyRun(taskDone);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taskDone, store, onRun]);
+
   /** 沙箱报告结果：失败且还没自动修过，就修一次 */
-  const onOutcome = async (o: Outcome) => {
+  const onOutcome = (o: Outcome) => {
     if (!run || run.status !== 'running') return;
-    if (o.ok) return void persist({ ...run, status: 'ok', errors: o.warnings });
+    if (o.ok) return void applyRun({ ...run, status: 'ok', errors: o.warnings });
     if (run.repairs < AUTO_REPAIRS) return void repair(o.errors);
-    await persist({ ...run, status: 'failed', errors: o.errors });
+    void applyRun({ ...run, status: 'failed', errors: o.errors });
   };
 
-  const repair = async (errors: string[]) => {
+  const repair = (errors: string[]) => {
     if (!run) return;
-    abort.current = new AbortController();
-    startedAt.current = Date.now();
-    try {
-      const fixed = await repairViz(input(), run, [...run.errors, ...errors]);
-      setProgress(null);
-      await persist(fixed);
-    } catch (e) {
-      setProgress(null);
-      await persist({ ...run, status: 'failed', errors: [...errors, e instanceof Error ? e.message : String(e)] });
-    }
+    const h = beginTask(taskId, 'lab', t('正在修复', 'Repairing'));
+    void (async () => {
+      try {
+        const fixed = await repairViz(genInput(h.signal, (p) => h.progress(toTaskProgress(p))), run, [...run.errors, ...errors]);
+        h.done(fixed);
+      } catch (e) {
+        if ((e as Error).name === 'AbortError') return;
+        h.done({ ...run, status: 'failed', errors: [...errors, e instanceof Error ? e.message : String(e)] });
+      }
+    })();
   };
 
   if (failure) {
@@ -126,17 +171,13 @@ export function GenPanel({
       </section>
     );
   }
-  const stop = () => {
-    abort.current?.abort();
-    setProgress(null);
-    setFailure(t('已停止生成。可以改一下问题再试，或换一个更快的模型。', 'Generation stopped. Rephrase and try again, or switch to a faster model.'));
-  };
+  const stop = () => stopTask(taskId);
 
   if (!run) {
     if (!model.apiKey) return null;
     return (
       <section className="lab-results lab-gen-wait" aria-busy="true">
-        <Waiting p={progress ?? { step: 'read', label: t('读工作区里相关的讲义', 'Reading related notes in the workspace'), chars: 0, thinking: 0, tail: '' }} startedAt={startedAt.current} onStop={stop} />
+        <Waiting p={progress ?? { step: 'read', label: t('读工作区里相关的讲义', 'Reading related notes in the workspace'), chars: 0, thinking: 0, tail: '' }} startedAt={task?.startedAt ?? Date.now()} onStop={stop} />
       </section>
     );
   }
@@ -161,7 +202,7 @@ export function GenPanel({
           </div>
         )}
         {run.tier === 'local' && <LocalCode run={run} onAuto={onAuto} />}
-        {progress && <Waiting p={progress} startedAt={startedAt.current} onStop={stop} compact />}
+        {progress && <Waiting p={progress} startedAt={task?.startedAt ?? Date.now()} onStop={stop} compact />}
         {run.status === 'ok' && run.tier === 'browser' && run.errors.length > 0 && (
           <details className="lab-gen-failed warn">
             <summary>

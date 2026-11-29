@@ -1,4 +1,4 @@
-import { chat, extractJson, ModelError, type ChatMessage } from '../../ai/chat';
+import { chat, extractJsonWithRepair, ModelError, type ChatMessage, type StreamProgress } from '../../ai/chat';
 import { promptFor } from '../../ai/prompts';
 import { openStore } from '../../store/open';
 import type { Workspace } from '../../store/types';
@@ -50,6 +50,7 @@ export async function deskRewrite(
   contextAfter: string,
   instruction: string,
   signal?: AbortSignal,
+  onDelta?: (p: StreamProgress) => void,
 ): Promise<RewriteResult> {
   if (!m) return { status: 'decline', after: '', reason: '改写需要接入你自己的模型。请在设置里接入 API key 后再试；定位、补入与撤销不需要 key。', risk: '高' };
   if (!selection.trim()) return { status: 'decline', after: '', reason: '没有选中要改写的文字。', risk: '高' };
@@ -64,7 +65,7 @@ export async function deskRewrite(
       content: `## 选中的原文\n${selection}\n\n## 前一段（上下文，不要改）\n${contextBefore || '（无）'}\n\n## 后一段（上下文，不要改）\n${contextAfter || '（无）'}\n\n## 读者的改写要求\n${instruction.trim() || '讲得更清楚，保持原意与术语'}\n\n## 这一次要输出的\n只输出改写 JSON（status / after / reason / risk）。after 只含改写后的这一段。`,
     },
   ];
-  return parseRewrite(extractJson(await chat(m, messages, signal, 4096)));
+  return parseRewrite(await extractJsonWithRepair(m, await chat(m, messages, signal, 8192, onDelta, 'workspace.rewrite', { noContinue: true }), signal, onDelta, 'workspace.rewrite'));
 }
 
 export function rewriteChanges(path: string, nextNote: string, reason: string): ChangeSet {

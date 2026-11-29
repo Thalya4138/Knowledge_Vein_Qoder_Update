@@ -193,7 +193,8 @@
 }
 
 .lab-bar-name {
-  font-family: var(--font-display);
+  /* 顶栏名可能是模型生成的标题：子系统字体，不在子集字体里留空洞 */
+  font-family: var(--font-ui);
   font-size: var(--t-17);
   font-weight: 600;
 }
@@ -207,7 +208,8 @@
   border-radius: var(--r-pill);
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--hairline);
-  font-family: var(--font-display);
+  /* 气泡里是用户随手写的问题，任何字都可能出现：子系统字体 */
+  font-family: var(--font-ui);
   font-size: var(--t-15);
   font-weight: 600;
   text-overflow: ellipsis;
@@ -418,6 +420,11 @@
   font-size: var(--t-15);
   line-height: 1.7;
   color: var(--ink-2);
+}
+
+/* 现场生成的脚注（「这张图依据的事实」「试着改」）是模型文字，同上 */
+.lab-gen .lab-caption {
+  font-family: var(--font-ui);
 }
 
 /* 预置可视化页：窗口高度跟着视口走，页内单屏自适应，不靠外层滚动 */
@@ -1080,7 +1087,8 @@
   gap: var(--s-8);
   padding-top: var(--s-16);
   border-top: 1px solid var(--hairline);
-  font-family: var(--font-text);
+  /* 整块都是模型生成的文字：子集字体盖不住的字会逐字回落、一行两种字形 */
+  font-family: var(--font-ui);
   font-size: var(--t-15);
   line-height: 1.7;
 }

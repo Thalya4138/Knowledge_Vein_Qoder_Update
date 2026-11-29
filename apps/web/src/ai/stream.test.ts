@@ -26,7 +26,7 @@ describe('流式读取', () => {
     ].join('\n');
     const seen: StreamProgress[] = [];
     const out = await readStream(sse(body, [20, 75]), false, (p) => seen.push(p));
-    expect(out).toEqual({ text: '你好，世界', cut: false });
+    expect(out).toEqual({ text: '你好，世界', cut: false, finish: 'stop', thinking: 3, usage: undefined });
     expect(seen[0]).toEqual({ text: '', thinking: 3 });
     expect(seen.at(-1)!.text).toBe('你好，世界');
   });
@@ -45,7 +45,14 @@ describe('流式读取', () => {
       '',
     ].join('\n');
     const out = await readStream(sse(body), true, () => undefined);
-    expect(out).toEqual({ text: '答', cut: true });
+    expect(out).toEqual({ text: '答', cut: true, finish: 'max_tokens', thinking: 1, usage: undefined });
+  });
+
+  it('usage 从最后的 chunk 收进来：OpenAI 用 prompt/completion_tokens，Anthropic 用 input/output_tokens', async () => {
+    const oai = await readStream(sse('data: {"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2}}\n'), false, () => undefined);
+    expect(oai.usage).toEqual({ input: 10, output: 2 });
+    const ant = await readStream(sse('data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":30,"output_tokens":4}}\n'), true, () => undefined);
+    expect(ant.usage).toEqual({ input: 30, output: 4 });
   });
 
   it('流里报错：抛出模型服务的错误信息', async () => {

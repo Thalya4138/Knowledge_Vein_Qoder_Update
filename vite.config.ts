@@ -51,6 +51,8 @@ export default defineConfig({
   publicDir: '../../content',
   plugins: [react(), probeAssets()],
   build: { outDir: 'dist', sourcemap: false },
+  // pdf.worker 代码里用到 import.meta.url（wasm 路径），worker 必须按 ES 模块出包
+  worker: { format: 'es' },
   test: {
     // root 是 apps/web，所以这里的路径相对它写
     include: ['src/**/*.test.ts'],

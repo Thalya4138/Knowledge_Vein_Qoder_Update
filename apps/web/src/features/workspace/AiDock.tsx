@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { demoGraph } from '../../app/demo';
+import { beginTask, clearTask, stopTask, useTask } from '../../app/taskStore';
+import { useDockUi, setDockOpen, setDockMode, type DockMode } from './dockSession';
 import { openStore, readText } from '../../store/open';
 import type { Workspace, WorkspaceStore, WsFile } from '../../store/types';
 import { Icon } from '../../ui/Icon';
@@ -13,7 +15,14 @@ import { deskAsk, type DeskAnswer, type DeskSource } from './deskAsk';
 import { loadDeskHistory, saveDeskHistory, upsertTurn, deskUid, type DeskTurn } from './deskHistory';
 import { buildPatchChanges } from './deskPatch';
 import { filePath } from './workspaceData';
-import type { OrganizeLesson } from './deskOrganize';
+import type { OrganizePlan, ScanRef } from './deskOrganize';
+
+/** 整理任务的结果（挂在后台任务仓库，切路由回来还能恢复目录与扫描件句柄） */
+interface OrganizeResult {
+  plan: OrganizePlan;
+  sample: boolean;
+  scans: ScanRef[];
+}
 
 /**
  * 悬浮在工作台底部的 AI 对话框，三种模式：
@@ -64,7 +73,7 @@ interface Turn {
   live?: { pending: true } | { pending: false; answer: DeskAnswer } | { pending: false; error: string };
 }
 
-type Mode = 'ask' | 'organize' | 'lesson';
+type Mode = DockMode;
 
 /** 从出处里挑一个能在当前工作区打开的目标，作为「补进笔记」的落点。 */
 function resolveTarget(sources: { fileId?: string; heading: string; label: string }[], files: WsFile[]): { path: string; anchor: string; label: string } | null {
@@ -92,8 +101,9 @@ export function AiDock({
   onWorkspace?: (w: Workspace) => void;
   onStatus?: (s: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<Mode>('ask');
+  const dock = useDockUi();
+  const [open, setOpen] = useState(dock.open);
+  const [mode, setMode] = useState<Mode>(dock.mode);
   const tr = useT();
   const { model, openSettings } = usePrefs();
   const live = modelReady(model);
@@ -101,16 +111,32 @@ export function AiDock({
   const [showHistory, setShowHistory] = useState(false);
   const [draft, setDraft] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [lessons, setLessons] = useState<OrganizeLesson[]>([]);
   const [store, setStore] = useState<WorkspaceStore | null>(null);
   const [history, setHistory] = useState<DeskTurn[]>([]);
   const [patchPreview, setPatchPreview] = useState<ChangeSet | null>(null);
   const patchTarget = useRef<{ path: string; anchor: string; q: string } | null>(null);
-  const current = turns[turns.length - 1];
-  const busy = current?.live?.pending === true;
-  const abort = useRef<AbortController | null>(null);
 
-  useEffect(() => () => abort.current?.abort(), []);
+  // 打开状态与当前标签跨路由保留：切到首页/别的板块再回来，还停在整理标签、对话框还开着
+  useEffect(() => setDockOpen(open), [open]);
+  useEffect(() => setDockMode(mode), [mode]);
+
+  // 问答与整理挂在全局后台任务仓库：切路由组件卸载不中断、切回来恢复进度与结果
+  const askId = `ask:${ws.id}`;
+  const organizeId = `organize:${ws.id}`;
+  const askTask = useTask(askId);
+  const organizeTask = useTask(organizeId);
+  const orgResult = organizeTask?.status === 'done' ? (organizeTask.result as OrganizeResult) : null;
+  const lessons = orgResult?.plan.lessons ?? [];
+  const scans = orgResult?.scans ?? [];
+
+  const askLive: Exclude<Turn['live'], undefined> =
+    askTask?.status === 'running'
+      ? { pending: true }
+      : askTask?.status === 'done'
+        ? { pending: false, answer: (askTask.result as { q: string; answer: DeskAnswer }).answer }
+        : { pending: false, error: askTask?.status === 'stopped' ? tr('已停止。', 'Stopped.') : (askTask?.error ?? '') };
+  const current: Turn | undefined = askTask ? { q: askTask.label, preset: null, live: askLive } : turns[turns.length - 1];
+  const busy = askTask?.status === 'running';
 
   // 打开对话框时接上工作区存储，并读回对话历史。
   // openStore 只用 id/origin：写入后工作区刷新文件栏会换 ws 对象，但 store 不能跟着重建，
@@ -154,23 +180,23 @@ export function AiDock({
     setMode('ask');
     // 预置问题在示例工作区里有人工核对过的答案，直接给；其余问题有 key 才问模型
     if (preset || !live) {
+      clearTask(askId);
       setTurns((t) => [...t, { q, preset }]);
       if (preset) record({ id: deskUid(), q, a: presetText(preset), at: Date.now(), origin: 'preset', sources: preset.hits.map((h, i) => ({ n: i + 1, anchor: '', fileId: h.fileId, heading: h.heading, label: h.label })) });
       return;
     }
     const prior = turns.flatMap((t) => (t.live && !t.live.pending && 'answer' in t.live ? [{ q: t.q, a: t.live.answer.text }] : []));
-    setTurns((t) => [...t, { q, preset: null, live: { pending: true } }]);
-    const ctrl = new AbortController();
-    abort.current = ctrl;
-    const settle = (result: Turn['live']) => {
-      setTurns((all) => all.map((t) => (t.q === q && t.live?.pending ? { ...t, live: result } : t)));
-      if (result && !result.pending && 'answer' in result) record({ id: deskUid(), q, a: result.answer.text, sources: result.answer.sources, at: Date.now(), origin: 'ask' });
-    };
-    deskAsk(model, ws, files, q, prior, ctrl.signal)
-      .then((answer) => settle({ pending: false, answer }))
+    const task = beginTask(askId, 'workspace', q);
+    deskAsk(model, ws, files, q, prior, task.signal, (p) => task.progress({ label: '', chars: p.text.length, thinking: p.thinking }))
+      .then((answer) => {
+        task.done({ q, answer });
+        setTurns((all) => [...all, { q, preset: null, live: { pending: false, answer } }]);
+        record({ id: deskUid(), q, a: answer.text, sources: answer.sources, at: Date.now(), origin: 'ask' });
+      })
       .catch((e: Error) => {
         if (e.name === 'AbortError') return;
-        settle({ pending: false, error: e.message });
+        task.fail(e.message);
+        setTurns((all) => [...all, { q, preset: null, live: { pending: false, error: e.message } }]);
       });
   };
 
@@ -180,8 +206,7 @@ export function AiDock({
   };
 
   const stop = () => {
-    abort.current?.abort();
-    setTurns((all) => all.map((t) => (t.live?.pending ? { ...t, live: { pending: false, error: tr('已停止。', 'Stopped.') } } : t)));
+    stopTask(askId);
   };
 
   const locate = (h: Hit) => {
@@ -224,6 +249,7 @@ export function AiDock({
 
   const restore = (h: DeskTurn) => {
     const preset = PRESETS.find((p) => p.q === h.q) ?? null;
+    clearTask(askId);
     setTurns((all) => [...all, preset ? { q: h.q, preset } : { q: h.q, preset: null, live: { pending: false, answer: { text: h.a, sources: h.sources ?? [] } } }]);
     setShowHistory(false);
     setMode('ask');
@@ -276,9 +302,9 @@ export function AiDock({
           </div>
 
           {mode === 'organize' ? (
-            <DeskOrganize model={gated} store={store} ws={ws} onWorkspace={onWorkspace} onStatus={status} onLessons={setLessons} />
+            <DeskOrganize key={ws.id} model={gated} store={store} ws={ws} onWorkspace={onWorkspace} onStatus={status} />
           ) : mode === 'lesson' ? (
-            <DeskLesson model={gated} store={store} ws={ws} lessons={lessons} onWorkspace={onWorkspace} onStatus={status} />
+            <DeskLesson key={ws.id} model={gated} store={store} ws={ws} lessons={lessons} scans={scans} onWorkspace={onWorkspace} onStatus={status} />
           ) : showHistory ? (
             <ol className="dock-history">
               {history.map((h) => (
@@ -330,6 +356,9 @@ export function AiDock({
             <div className="dock-answer">
               <p className="answer-foot" role="status">
                 {tr('正在读你的讲义并请模型作答…', 'Reading your notes and asking the model…')}
+                {askTask?.progress && askTask.progress.chars > 0 ? `，已写 ${askTask.progress.chars} 字` : ''}
+                {askTask?.progress && (askTask.progress.thinking ?? 0) > 0 ? `（思考 ${askTask.progress.thinking} 字）` : ''}
+                {askTask?.backgrounded ? ` · ${tr('切到后台仍在继续', 'still running in background')}` : ''}
               </p>
               <div>
                 <button type="button" className="btn quiet" onClick={stop}>

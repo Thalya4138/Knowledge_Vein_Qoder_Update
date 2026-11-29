@@ -8,6 +8,7 @@ import meta from '../../../../prompts/EXPLORE_META.md?raw';
 import cross from '../../../../prompts/EXPLORE_CROSS.md?raw';
 import visualize from '../../../../prompts/VISUALIZE.md?raw';
 import workspaceAsk from '../../../../prompts/WORKSPACE_ASK.md?raw';
+import scanToc from '../../../../prompts/SCAN_TOC.md?raw';
 import workspaceOrganize from '../../../../prompts/WORKSPACE_ORGANIZE.md?raw';
 import workspaceRewrite from '../../../../prompts/WORKSPACE_REWRITE.md?raw';
 import noteGeneration from '../../../../prompts/NOTE_GENERATION.md?raw';
@@ -27,6 +28,7 @@ const BUILT_IN = {
   'connection.cross': cross,
   'lab.visualize': visualize,
   'workspace.ask': workspaceAsk,
+  'workspace.scan-toc': scanToc,
   'workspace.organize': workspaceOrganize,
   'workspace.rewrite': workspaceRewrite,
   'note.generate': noteGeneration,

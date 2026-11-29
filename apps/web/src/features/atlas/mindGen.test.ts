@@ -1,8 +1,13 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chat, extractJson } from '../../ai/chat';
 import { memoryStore } from '../../store/memoryStore';
 import type { ModelConfig } from '../../ui/prefs';
 import { checkOutput, collectInput, diffDocs, diffSize, generateMind, NOTE_BUDGET, SPAN_CAP, splitNote, UPDATE_BUDGET, updateMind, type MindInput } from './mindGen';
+
+const mocks = vi.hoisted(() => ({ indexedBranchPages: vi.fn() }));
+vi.mock('../connection/pdfPages', () => ({
+  indexedBranchPages: (...a: unknown[]) => mocks.indexedBranchPages(...a),
+}));
 
 const NOTE = `# 应力
 
@@ -24,7 +29,12 @@ const input = (over: Partial<MindInput> = {}): MindInput => ({
   notes: splitNote('notes/应力.md', NOTE),
   existingMap: null,
   userRequest: '生成一张思维导图',
+  scanBooks: [],
   ...over,
+});
+
+beforeEach(() => {
+  mocks.indexedBranchPages.mockReset();
 });
 
 describe('笔记切片', () => {
@@ -45,6 +55,17 @@ describe('笔记切片', () => {
     expect(got.notes.map((n) => n.anchor)).toEqual(['notes/应力.md#应力', 'notes/应力.md#柯西应力']);
     expect(stats).toMatchObject({ files: 1, dropped: 0, truncated: 0 });
     expect(got.kb).toEqual({ title: '弹性力学', subtitle: '一条线' });
+  });
+
+  it('把工作区里的 PDF 教材记进 scanBooks（不读内容），跳过 maps/ 与 .vein/', async () => {
+    const { store } = memoryStore({
+      '书/电磁学.pdf': 'PDF 占位',
+      'maps/旧图.pdf': 'x',
+      '.vein/内部.pdf': 'x',
+    });
+    const { input: got } = await collectInput(store, '力学', null);
+    const size = 'PDF 占位'.length;
+    expect(got.scanBooks).toEqual([{ path: '书/电磁学.pdf', name: '电磁学.pdf', size, key: `书/电磁学.pdf:${size}` }]);
   });
 
   it('超出预算的段落计数丢弃，总字数不超上限', async () => {
@@ -167,17 +188,76 @@ describe('模型调用（浏览器直连）', () => {
     await expect(chat(cfg, [])).rejects.toThrow('跨域');
   });
 
-  it('端到端：工作区覆盖的提示词会被用上，输出经过核对', async () => {
-    const answer = { title: '力学', root: { id: 'root', text: '力学', kids: [{ id: 'a', text: '应力', f: ['E=mc^2'], kids: [] }] } };
-    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ choices: [{ message: { content: '```json\n' + JSON.stringify(answer) + '\n```' }, finish_reason: 'stop' }] })));
+  it('端到端：先大纲再逐枝；工作区覆盖的提示词会被用上，输出经过核对、修复一轮', async () => {
+    const outline = { title: '力学', rootText: '力学', branches: [{ id: 'a', text: '应力', band: 1, focus: '应力张量' }] };
+    const branch = { id: 'a', branch: { text: '应力', f: ['E=mc^2'], kids: [] } };
+    const repair = { fixes: [] }; // 模型没修掉：靠 checkOutput 删除兜底
+    const parts = [outline, branch, repair];
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ choices: [{ message: { content: '```json\n' + JSON.stringify(parts.shift()) + '\n```' }, finish_reason: 'stop' }] })));
     vi.stubGlobal('fetch', fetchMock);
     const { store } = memoryStore({ '.vein/prompts/atlas.mindmap.md': '# 我自己的导图规则' });
     const r = await generateMind(cfg, store, input());
     const sent = JSON.parse(fetchMock.mock.calls[0]![1].body as string).messages[0].content as string;
     expect(sent).toContain('# 我自己的导图规则');
     expect(sent).toContain('质量底线'); // 共用底线不能被工作区覆盖掉
+    expect(fetchMock.mock.calls).toHaveLength(3); // 大纲 → 枝 → 修复轮
+    expect(r.doc.root.kids[0]).toMatchObject({ id: 'a', text: '应力' });
     expect(r.doc.root.kids[0]).not.toHaveProperty('f');
     expect(r.fixes[0]).toContain('公式');
+  });
+
+  it('两步生成：大纲为空判失败；枝没给内容给人话', async () => {
+    const reply = (body: string) => new Response(JSON.stringify({ choices: [{ message: { content: body }, finish_reason: 'stop' }] }));
+    vi.stubGlobal('fetch', vi.fn(async () => reply('{"title":"力学","branches":[]}')));
+    const { store } = memoryStore();
+    await expect(generateMind(cfg, store, input())).rejects.toThrow('大纲');
+    const parts = [reply('{"title":"力学","rootText":"力学","branches":[{"id":"a","text":"应力"}]}'), reply('{"id":"a","branch":{"text":"","kids":[]}}')];
+    vi.stubGlobal('fetch', vi.fn(async () => parts.shift()!));
+    const { store: s2 } = memoryStore();
+    await expect(generateMind(cfg, s2, input())).rejects.toThrow('没有返回内容');
+  });
+
+  it('逐枝生成按页码索引查回页码、附书页图（随请求发出，不换算/编造页码）', async () => {
+    mocks.indexedBranchPages.mockResolvedValue({
+      name: '电磁学.pdf',
+      from: 3,
+      to: 9,
+      pages: [{ type: 'image', mediaType: 'image/jpeg', data: 'AAA' }],
+    });
+    const outline = { title: '电磁学', rootText: '电磁学', branches: [{ id: 'a', text: '静电场', band: 1, focus: '高斯定理' }] };
+    const branch = { id: 'a', branch: { text: '静电场', kids: [] } };
+    const parts = [outline, branch];
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ choices: [{ message: { content: '```json\n' + JSON.stringify(parts.shift()) + '\n```' }, finish_reason: 'stop' }] })));
+    vi.stubGlobal('fetch', fetchMock);
+    const { store } = memoryStore({});
+    const r = await generateMind(cfg, store, input({ scanBooks: [{ path: '书/电磁学.pdf', name: '电磁学.pdf', size: 123, key: '书/电磁学.pdf:123' }] }));
+
+    expect(mocks.indexedBranchPages).toHaveBeenCalledTimes(1);
+    expect(mocks.indexedBranchPages.mock.calls[0]![3]).toEqual({ name: '电磁学.pdf', size: 123 });
+    expect(mocks.indexedBranchPages.mock.calls[0]![4]).toBe('静电场 高斯定理');
+
+    const sent = JSON.parse(fetchMock.mock.calls[1]![1].body as string).messages[1].content;
+    expect(Array.isArray(sent)).toBe(true);
+    expect(sent[0]).toEqual({ type: 'text', text: expect.stringContaining('教材书页') });
+    expect(sent[0].text).toContain('《电磁学.pdf》第 3–9 页');
+    expect(sent[1]).toEqual({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAA' } });
+    // 大纲那一步不附图、不带 scanBooks（程序内部字段不进提示词）
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string).messages[0].content).not.toContain('scanBooks');
+    expect(r.doc.root.kids[0]).toMatchObject({ id: 'a', text: '静电场' });
+  });
+
+  it('页码索引没命中 / 渲染失败：照旧走纯文字，不中断生成', async () => {
+    mocks.indexedBranchPages.mockRejectedValue(new Error('渲染失败'));
+    const outline = { title: '力学', rootText: '力学', branches: [{ id: 'a', text: '应力', band: 1, focus: '应力张量' }] };
+    const branch = { id: 'a', branch: { text: '应力', kids: [] } };
+    const parts = [outline, branch];
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ choices: [{ message: { content: '```json\n' + JSON.stringify(parts.shift()) + '\n```' }, finish_reason: 'stop' }] })));
+    vi.stubGlobal('fetch', fetchMock);
+    const { store } = memoryStore({});
+    const r = await generateMind(cfg, store, input({ scanBooks: [{ path: '书/电磁学.pdf', name: '电磁学.pdf', size: 123, key: 'k' }] }));
+    const sent = JSON.parse(fetchMock.mock.calls[1]![1].body as string).messages[1].content;
+    expect(typeof sent).toBe('string');
+    expect(r.doc.root.kids[0]).toMatchObject({ id: 'a', text: '应力' });
   });
 });
 

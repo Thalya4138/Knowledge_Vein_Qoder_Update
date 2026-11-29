@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { WorkspaceStore } from '../../store/types';
+import { beginTask, clearTask, stopTask, useTask } from '../../app/taskStore';
 import { Icon } from '../../ui/Icon';
 import { modelReady, usePrefs } from '../../ui/prefs';
 import { rich, type MindCanvas } from './mindCanvas';
@@ -12,13 +13,12 @@ import { collectInput, diffDocs, diffSize, SYNC_REQUEST, UPDATE_BUDGET, updateMi
  * 并且作为一步记进历史：Ctrl+Z 或提示里的「撤回」一下就整体回到改之前（AGENTS.md §1 第 4 条）。
  */
 
-type Phase =
-  | { kind: 'idle' }
-  | { kind: 'running'; label: string }
-  | { kind: 'result'; ask: string; result: Updated; diff: MindDiff | null }
-  | { kind: 'applied'; reply: string }
-  | { kind: 'error'; message: string }
-  | { kind: 'nokey' };
+/** AI 改图的结果（挂后台任务仓库，切路由回来还能恢复差异预览） */
+interface AssistResult {
+  ask: string;
+  result: Updated;
+  diff: MindDiff | null;
+}
 
 const Rich = ({ text }: { text: string }) => <span dangerouslySetInnerHTML={{ __html: rich(text) }} />;
 const LIMIT = 6;
@@ -48,12 +48,15 @@ function DiffList({ title, items }: { title: string; items: { key: string; node:
 }
 
 export function MindAssist({
+  id,
   canvas,
   store,
   graph,
   name,
   syncTick,
 }: {
+  /** 工作区 id：后台任务按它区分不同工作区的 AI 改图 */
+  id: string;
   canvas: () => MindCanvas | null;
   store: WorkspaceStore;
   graph: GraphLike | null;
@@ -63,29 +66,31 @@ export function MindAssist({
 }) {
   const { model, openSettings } = usePrefs();
   const [draft, setDraft] = useState('');
-  const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
-  const abort = useRef<AbortController | null>(null);
+  const [nokey, setNokey] = useState(false);
+  const [applied, setApplied] = useState<{ reply: string } | null>(null);
 
-  useEffect(() => () => abort.current?.abort(), []);
+  const taskId = `assist:${id}`;
+  const task = useTask(taskId);
+  const running = task?.status === 'running';
+  const result = task?.status === 'done' ? (task.result as AssistResult) : null;
+  const error = task?.status === 'error' ? (task.error ?? '') : null;
 
   const run = async (ask: string, label: string) => {
     const c = canvas();
     if (!c) return;
-    if (!modelReady(model)) return setPhase({ kind: 'nokey' });
-    abort.current?.abort();
-    const ctrl = new AbortController();
-    abort.current = ctrl;
-    setPhase({ kind: 'running', label });
+    if (!modelReady(model)) return setNokey(true);
+    const t = beginTask(taskId, 'atlas', label);
+    t.progress({ label, chars: 0, thinking: 0 });
     try {
       const prev = c.docCopy();
       // 改图只带与这次要求相关的笔记（旧图本身已含全部主题）；「按资料更新」要发现新材料，按原序收满预算
       const { input } = await collectInput(store, name, graph, ask === SYNC_REQUEST ? { ranked: false } : { query: ask, budget: UPDATE_BUDGET });
-      const result = await updateMind(model, store, { ...input, existingMap: prev, userRequest: ask }, ctrl.signal);
-      if (ctrl.signal.aborted) return;
-      setPhase({ kind: 'result', ask, result, diff: result.checked ? diffDocs(prev, result.checked.doc) : null });
+      const result = await updateMind(model, store, { ...input, existingMap: prev, userRequest: ask }, t.signal, (p) => t.progress(p));
+      if (t.signal.aborted) return;
+      t.done({ ask, result, diff: result.checked ? diffDocs(prev, result.checked.doc) : null });
     } catch (e) {
-      if ((e as Error).name === 'AbortError') return setPhase({ kind: 'idle' });
-      setPhase({ kind: 'error', message: (e as Error).message });
+      if ((e as Error).name === 'AbortError') return;
+      t.fail((e as Error).message);
     }
   };
 
@@ -109,16 +114,21 @@ export function MindAssist({
   };
 
   const apply = () => {
-    if (phase.kind !== 'result' || !phase.result.checked) return;
-    canvas()?.applyDoc(phase.result.checked.doc, '已应用 AI 的修改，Ctrl+Z 可以撤回');
-    setPhase({ kind: 'applied', reply: phase.result.reply });
+    if (!result || !result.result.checked) return;
+    canvas()?.applyDoc(result.result.checked.doc, '已应用 AI 的修改，Ctrl+Z 可以撤回');
+    clearTask(taskId);
+    setApplied({ reply: result.result.reply });
   };
 
-  const close = () => setPhase({ kind: 'idle' });
+  const close = () => {
+    setNokey(false);
+    setApplied(null);
+    clearTask(taskId);
+  };
 
   return (
     <div className="askbar assist">
-      {phase.kind === 'nokey' && (
+      {nokey && (
         <div className="askbar-note">
           <p>让 AI 改图需要接入你自己的模型。知脉不提供 key，key 默认只存在当前标签页。</p>
           <button type="button" className="btn primary small" onClick={() => openSettings('model')}>
@@ -129,25 +139,30 @@ export function MindAssist({
           </button>
         </div>
       )}
-      {phase.kind === 'running' && (
+      {running && task && (
         <div className="askbar-note" role="status">
-          <p>{phase.label}</p>
-          <button type="button" className="btn quiet small" onClick={() => abort.current?.abort()}>
+          <p>
+            {task.progress?.label ?? task.label}
+            {(task.progress?.chars ?? 0) > 0 ? `，已写 ${task.progress!.chars} 字` : ''}
+            {(task.progress?.thinking ?? 0) > 0 ? `（思考 ${task.progress!.thinking} 字）` : ''}
+            {task.backgrounded ? ' · 切到后台仍在继续' : ''}
+          </p>
+          <button type="button" className="btn quiet small" onClick={() => stopTask(taskId)}>
             取消
           </button>
         </div>
       )}
-      {phase.kind === 'error' && (
+      {error && (
         <div className="askbar-note" role="alert">
-          <p>{phase.message}</p>
+          <p>{error}</p>
           <button type="button" onClick={close} aria-label="关闭">
             <Icon name="close" />
           </button>
         </div>
       )}
-      {phase.kind === 'applied' && (
+      {applied && (
         <div className="askbar-note" role="status">
-          <p>已应用。{phase.reply}</p>
+          <p>已应用。{applied.reply}</p>
           <button
             type="button"
             className="btn quiet small"
@@ -163,23 +178,23 @@ export function MindAssist({
           </button>
         </div>
       )}
-      {phase.kind === 'result' && (
+      {result && (
         <section className="assist-panel" aria-label="AI 的回答与修改">
-          <p className="assist-ask">{phase.ask === SYNC_REQUEST ? '按资料更新' : phase.ask}</p>
-          <p className="assist-reply">{phase.result.reply}</p>
-          {phase.diff && diffSize(phase.diff) > 0 && (
+          <p className="assist-ask">{result.ask === SYNC_REQUEST ? '按资料更新' : result.ask}</p>
+          <p className="assist-reply">{result.result.reply}</p>
+          {result.diff && diffSize(result.diff) > 0 && (
             <>
-              <DiffList title="新增" items={phase.diff.added.map((x) => ({ key: x.node.id, node: x.node, note: x.parent ? `挂在「${x.parent}」下` : undefined }))} />
-              <DiffList title="删去" items={phase.diff.removed.map((x) => ({ key: x.node.id, node: x.node }))} />
-              <DiffList title="改动" items={phase.diff.changed.map((x) => ({ key: x.after.id, node: x.after, note: x.fields.join('、') }))} />
-              <DiffList title="移动" items={phase.diff.moved.map((x) => ({ key: x.node.id, node: x.node, note: `从「${x.from}」到「${x.to}」` }))} />
+              <DiffList title="新增" items={result.diff.added.map((x) => ({ key: x.node.id, node: x.node, note: x.parent ? `挂在「${x.parent}」下` : undefined }))} />
+              <DiffList title="删去" items={result.diff.removed.map((x) => ({ key: x.node.id, node: x.node }))} />
+              <DiffList title="改动" items={result.diff.changed.map((x) => ({ key: x.after.id, node: x.after, note: x.fields.join('、') }))} />
+              <DiffList title="移动" items={result.diff.moved.map((x) => ({ key: x.node.id, node: x.node, note: `从「${x.from}」到「${x.to}」` }))} />
             </>
           )}
-          {phase.result.checked && phase.result.checked.fixes.length > 0 && (
-            <p className="assist-fix">核对时改掉：{phase.result.checked.fixes.join('；')}</p>
+          {result.result.checked && result.result.checked.fixes.length > 0 && (
+            <p className="assist-fix">核对时改掉：{result.result.checked.fixes.join('；')}</p>
           )}
           <div className="assist-actions">
-            {phase.diff && diffSize(phase.diff) > 0 ? (
+            {result.diff && diffSize(result.diff) > 0 ? (
               <>
                 <button type="button" className="btn primary small" onClick={apply}>
                   应用这些修改
@@ -190,7 +205,7 @@ export function MindAssist({
               </>
             ) : (
               <button type="button" className="btn quiet small" onClick={close}>
-                {phase.diff ? '没有需要改的，关闭' : '关闭'}
+                {result.diff ? '没有需要改的，关闭' : '关闭'}
               </button>
             )}
           </div>
@@ -206,9 +221,9 @@ export function MindAssist({
           onChange={(e) => setDraft(e.target.value)}
           placeholder="问这张图，或让它帮你改：比如「把同一类问题合并成一支」"
           autoComplete="off"
-          disabled={phase.kind === 'running'}
+          disabled={running}
         />
-        <button type="submit" aria-label="发送" disabled={!draft.trim() || phase.kind === 'running'}>
+        <button type="submit" aria-label="发送" disabled={!draft.trim() || running}>
           <Icon name="send" />
         </button>
       </form>

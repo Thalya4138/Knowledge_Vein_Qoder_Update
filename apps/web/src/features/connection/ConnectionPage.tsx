@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type Dra
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useWorkspace } from '../../app/WorkspaceProvider';
+import { beginTask, clearTask, stopTask, useTask } from '../../app/taskStore';
 import { openStore } from '../../store/open';
 import type { Workspace, WorkspaceStore } from '../../store/types';
 import { Icon } from '../../ui/Icon';
@@ -12,7 +13,7 @@ import { DEMO_WORKSPACE } from '../workspace/workspaceData';
 import { ArgGraph, Legend, type Sel } from './ArgGraph';
 import { acceptIntoGraph, addToMind, readGraph, undoMind, unacceptInGraph, type MindChange } from './bridge';
 import { MODES, spanningTree, type ExploreResult, type ModeId, type XEdge, type XNode } from './explore';
-import { explore, readAttachment, readUrl, type Attachment, type Progress } from './exploreAi';
+import { explore, readAttachment, readUrl, type Attachment } from './exploreAi';
 import { ExportDialog } from './ExportDialog';
 import type { Content } from './exporting';
 import { Inspector, type Verdicts } from './Inspector';
@@ -33,11 +34,11 @@ import '../../styles/connection.css';
 
 type Load = { kind: 'loading' } | { kind: 'auth' } | { kind: 'error'; message: string } | { kind: 'ready'; store: WorkspaceStore };
 
-type Phase =
-  | { kind: 'idle' }
-  | { kind: 'running'; ask: string; files: Attachment[]; progress?: Progress }
-  | { kind: 'error'; message: string; ask: string }
-  | { kind: 'nokey'; ask: string };
+/** 一轮探索的结果（挂后台任务仓库，切路由回来还能把它折进对话历史） */
+interface ExploreTaskResult {
+  turn: Turn;
+  m: ModeId;
+}
 
 interface Toast {
   text: string;
@@ -76,8 +77,13 @@ function Explorer({ workspace, onWorkspace }: { workspace: Workspace; onWorkspac
   const [files, setFiles] = useState<Attachment[]>([]);
   const [urlOpen, setUrlOpen] = useState(false);
   const [url, setUrl] = useState('');
-  const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
-  const abort = useRef<AbortController | null>(null);
+  const [nokey, setNokey] = useState(false);
+
+  const taskId = `explore:${workspace.id}`;
+  const task = useTask(taskId);
+  const running = task?.status === 'running';
+  const taskError = task?.status === 'error' ? (task.error ?? '') : null;
+  const taskDone = task?.status === 'done' ? (task.result as ExploreTaskResult | null) : null;
 
   const [focusId, setFocusId] = useState<string | null>(null);
   const [sel, setSel] = useState<Sel>(null);
@@ -137,7 +143,6 @@ function Explorer({ workspace, onWorkspace }: { workspace: Workspace; onWorkspac
   }, []);
   useEffect(() => {
     void start(false);
-    return () => abort.current?.abort();
   }, [start]);
 
   const store = load.kind === 'ready' ? load.store : null;
@@ -173,17 +178,23 @@ function Explorer({ workspace, onWorkspace }: { workspace: Workspace; onWorkspac
     setParams(next, { replace: true });
   };
 
+  // 收尾：清掉这次探索的残留任务（跑着的不动，让它在后台跑完），并关掉没接模型的提示
+  const idle = () => {
+    if (task?.status !== 'running') clearTask(taskId);
+    setNokey(false);
+  };
+
   const setMode = (id: ModeId) => {
     setParam({ mode: id === 'fragments' ? null : id, t: null });
     setSel(null);
-    setPhase({ kind: 'idle' });
+    idle();
   };
   const openThread = (t: Thread | null) => {
     setParam({ t: t?.id ?? null, mode: t ? (t.mode === 'fragments' ? null : t.mode) : params.get('mode') });
     setFocusId(null);
     setSel(null);
     setHistory(false);
-    setPhase({ kind: 'idle' });
+    idle();
   };
 
   const turns = thread?.turns ?? [];
@@ -193,12 +204,12 @@ function Explorer({ workspace, onWorkspace }: { workspace: Workspace; onWorkspac
   const lastId = turns[turns.length - 1]?.id;
   useEffect(() => {
     // 不能 return 表达式：新版 Chrome 的 scrollIntoView 返回 Promise，React 会把它当清理函数去调用
-    if (phase.kind === 'running') {
+    if (running) {
       endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
       return;
     }
     if (lastId) document.querySelector(`[data-turn="${lastId}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [lastId, phase.kind]);
+  }, [lastId, running]);
 
   /* ---------- 改一轮的结果（关联图、裁决） ---------- */
 
@@ -289,6 +300,16 @@ function Explorer({ workspace, onWorkspace }: { workspace: Workspace; onWorkspac
     setSel(null);
   };
 
+  // 任务在后台跑完（或切路由回来时已经跑完）：把这一轮折进对话历史；turn id 唯一，重复渲染不会重复插入
+  useEffect(() => {
+    if (!taskDone) return;
+    const { turn, m } = taskDone;
+    if (threads.some((t) => t.turns.some((u) => u.id === turn.id))) return;
+    pushTurn(turn, m);
+    if (!turn.result.graph.edges.length) setToast({ text: '这次的关联图是空的：模型给出的关系都缺少依据。可以换个问法再问。' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taskDone, threads]);
+
   const runPreset = (i: number) => {
     const p = PRESETS[i]!;
     // 同一示例已经打开过、还没续问：直接回到那条对话，不在历史里堆重复（导览每走一遍也会点它）
@@ -297,7 +318,7 @@ function Explorer({ workspace, onWorkspace }: { workspace: Workspace; onWorkspac
       setParam({ t: seen.id, mode: p.mode === 'fragments' ? null : p.mode });
       setFocusId(seen.turns[0]!.id);
       setSel(null);
-      setPhase({ kind: 'idle' });
+      idle();
       return;
     }
     const { result, issues } = presetResult(p);
@@ -308,56 +329,50 @@ function Explorer({ workspace, onWorkspace }: { workspace: Workspace; onWorkspac
     setParam({ t: t.id, mode: p.mode === 'fragments' ? null : p.mode });
     setFocusId(turn.id);
     setSel(null);
-    setPhase({ kind: 'idle' });
+    idle();
   };
 
-  const ask = async (text: string, att: Attachment[]) => {
+  const ask = (text: string, att: Attachment[]) => {
     if (!store) return;
     const q = text.trim();
     // 示例问题原样再问一次：直接给示例结果，不调模型
     const presetIdx = demo && !thread ? PRESETS.findIndex((p) => p.mode === mode && p.ask === q) : -1;
     if (presetIdx >= 0 && !att.length) return runPreset(presetIdx);
-    if (!modelReady(model)) return setPhase({ kind: 'nokey', ask: q });
-    abort.current?.abort();
-    const ctrl = new AbortController();
-    abort.current = ctrl;
-    setPhase({ kind: 'running', ask: q, files: att });
+    if (!modelReady(model)) return setNokey(true);
+    const m = thread?.mode ?? mode;
+    const t = beginTask(taskId, 'connection', q || att.map((f) => f.name).join('、'));
     setDraft('');
     setFiles([]);
-    try {
-      const m = thread?.mode ?? mode;
-      const prior = thread && thread.mode === m ? thread.turns.map((t) => ({ ask: t.ask, result: t.result })) : [];
-      const out = await explore(model, store, graph, m, q, att, prior, ctrl.signal, (progress) => setPhase({ kind: 'running', ask: q, files: att, progress }));
-      const turn: Turn = {
-        id: uid('u'),
-        ask: q || att.map((f) => f.name).join('、'),
-        files: att.map((f) => ({ kind: f.kind, name: f.name })),
-        result: out.result,
-        issues: out.issues,
-        at: Date.now(),
-        origin: 'model',
-        model: model.model,
-      };
-      pushTurn(turn, m);
-      setPhase({ kind: 'idle' });
-      if (!out.result.graph.edges.length) setToast({ text: '这次的关联图是空的：模型给出的关系都缺少依据。可以换个问法再问。' });
-    } catch (e) {
-      if ((e as Error).name === 'AbortError') {
-        setPhase({ kind: 'idle' });
+    void (async () => {
+      try {
+        const prior = thread && thread.mode === m ? thread.turns.map((u) => ({ ask: u.ask, result: u.result })) : [];
+        const out = await explore(model, store, graph, m, q, att, prior, t.signal, (p) =>
+          t.progress({ label: p.label, chars: p.chars ?? 0, thinking: p.thinking, step: p.step, total: p.total }),
+        );
+        const turn: Turn = {
+          id: uid('u'),
+          ask: q || att.map((f) => f.name).join('、'),
+          files: att.map((f) => ({ kind: f.kind, name: f.name })),
+          result: out.result,
+          issues: out.issues,
+          at: Date.now(),
+          origin: 'model',
+          model: model.model,
+        };
+        t.done({ turn, m });
+      } catch (e) {
+        if ((e as Error).name === 'AbortError') return;
         setDraft(q);
         setFiles(att);
-        return;
+        t.fail(e instanceof ModelError ? e.message : `出错了：${(e as Error).message}`);
       }
-      setPhase({ kind: 'error', message: e instanceof ModelError ? e.message : `出错了：${(e as Error).message}`, ask: q });
-      setDraft(q);
-      setFiles(att);
-    }
+    })();
   };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (phase.kind === 'running') return;
-    if (draft.trim() || files.length) void ask(draft, files);
+    if (running) return;
+    if (draft.trim() || files.length) ask(draft, files);
   };
 
   const addFiles = async (list: FileList | File[] | null) => {
@@ -456,7 +471,7 @@ function Explorer({ workspace, onWorkspace }: { workspace: Workspace; onWorkspac
   }
 
   const presets = demo ? PRESETS.map((p, i) => ({ p, i })).filter(({ p }) => p.mode === mode) : [];
-  const active = Boolean(thread) || phase.kind !== 'idle';
+  const active = Boolean(thread) || running || taskError !== null || nokey || taskDone !== null;
   const g = focused?.result.graph;
   const rejectedCount = g ? g.edges.filter((e) => e.status === 'rejected').length : 0;
   const tree = focused ? spanningTree(focused.result) : null;
@@ -589,27 +604,33 @@ function Explorer({ workspace, onWorkspace }: { workspace: Workspace; onWorkspac
             <TurnView key={t.id} turn={t} mode={thread!.mode} workspace={workspace} focused={t.id === focused?.id} onFocus={() => (setFocusId(t.id), setSel(null))} act={actions} />
           ))}
 
-          {phase.kind === 'running' && (
+          {running && task && (
             <div className="turn">
               <div className="turn-ask">
                 <span className="turn-q" aria-hidden="true">{tr('问', 'Q')}</span>
-                <p>{phase.ask || phase.files.map((f) => f.name).join('、')}</p>
+                <p>{task.label}</p>
               </div>
               <div className="answer pending" role="status">
                 <div>
-                  <p>{phase.progress?.label ?? tr('准备中', 'Preparing')}{phase.progress && phase.progress.total > 1 ? `（${phase.progress.step}/${phase.progress.total}）` : ''}</p>
-                  {phase.progress && phase.progress.total > 1 && (
-                    <progress max={phase.progress.total} value={phase.progress.step} aria-label={tr('写作进度', 'Writing progress')} />
+                  <p>
+                    {task.progress?.label ?? tr('准备中', 'Preparing')}
+                    {task.progress && (task.progress.total ?? 1) > 1 ? `（${task.progress.step ?? 0}/${task.progress.total}）` : ''}
+                    {task.progress && task.progress.chars > 0 ? `，已写 ${task.progress.chars} 字` : ''}
+                    {task.progress && (task.progress.thinking ?? 0) > 0 ? `（思考 ${task.progress.thinking} 字）` : ''}
+                    {task.backgrounded ? ` · ${tr('切到后台仍在继续', 'still running in background')}` : ''}
+                  </p>
+                  {task.progress && (task.progress.total ?? 0) > 1 && (
+                    <progress max={task.progress.total} value={task.progress.step ?? 0} aria-label={tr('写作进度', 'Writing progress')} />
                   )}
                   <p className="cx-quiet small">{(thread?.mode ?? mode) === 'fragments' || thread ? tr('一般要半分钟到一分钟。', 'Usually 30–60 seconds.') : tr('先拟目录，再一节一节写，整篇要几分钟。', 'An outline first, then one section at a time — a few minutes in all.')}</p>
                 </div>
-                <button type="button" className="btn quiet" onClick={() => abort.current?.abort()}>
+                <button type="button" className="btn quiet" onClick={() => stopTask(taskId)}>
                   {tr('停止', 'Stop')}
                 </button>
               </div>
             </div>
           )}
-          {phase.kind === 'nokey' && (
+          {nokey && (
             <div className="answer notice" role="status">
               <p>
                 {demo ? tr('示例只能回答上面准备好的三个问题。', 'Without a model, the sample answers only the three prepared questions above. ') : ''}{tr('接入你自己的模型后，文字、网页、PDF、截图都可以一起放进来。API key 默认只存在当前标签页。', 'Connect your own model to mix text, web pages, PDFs and screenshots. By default the API key stays in this tab only.')}
@@ -619,10 +640,10 @@ function Explorer({ workspace, onWorkspace }: { workspace: Workspace; onWorkspac
               </button>
             </div>
           )}
-          {phase.kind === 'error' && (
+          {taskError && (
             <div className="answer notice error" role="alert">
-              <p>{phase.message}</p>
-              <button type="button" className="key small" onClick={() => void ask(draft, files)}>
+              <p>{taskError}</p>
+              <button type="button" className="key small" onClick={() => ask(draft, files)}>
                 {tr('再试一次', 'Try again')}
               </button>
             </div>
@@ -712,7 +733,7 @@ function Explorer({ workspace, onWorkspace }: { workspace: Workspace; onWorkspac
           <input ref={fileRef} type="file" multiple hidden onChange={(e) => void addFiles(e.target.files)} />
           <input ref={shotRef} type="file" accept="image/*" multiple hidden onChange={(e) => void addFiles(e.target.files)} />
           {thread && <span className="cx-follow">{tr(`追问「${thread.title}」`, `Following up on “${thread.title}”`)}</span>}
-          <button type="submit" className="cx-send" aria-label={tr('发送', 'Send')} disabled={phase.kind === 'running' || (!draft.trim() && !files.length)}>
+          <button type="submit" className="cx-send" aria-label={tr('发送', 'Send')} disabled={running || (!draft.trim() && !files.length)}>
             <Icon name="send" />
           </button>
         </div>
