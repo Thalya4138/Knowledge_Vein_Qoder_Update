@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-11-29 · QoderWang2 · main 更新部署回填
+
+**用户指令**：「帮我把main的更新部署」。核对发现 `main` 的 `770d7c8` 不含已上线的资源抽屉修复 `453131a`，用户选择「带上修复再部署」。
+
+**范围**：把 `453131a` 的代码、验收脚本与证据合入本地 `main`，提交 `2419fe4`；保留 `main` 的 R9–R23 更新；继续发布到原个人版公网站点，访问范围保持 `public`。不 push `main`，不接入真实模型 key。
+
+**验证**：
+- L3 深度安全审查未发现安全问题。
+- 四道门：`verify:content`、`typecheck`、`test` **460 passed / 47 files**、`build` 全过。
+- `scripts/e2e-fix87.mjs` **12/12**：抽屉贴顶、关闭按钮与标题完整、遮罩盖页眉、焦点/Esc/窄屏全宽、控制台无应用级错误；截图 `docs/evidence/fix87-drawer-{1366,420}.png`。
+- 构建入口 `index-Z5IzskGK.js`；发布后 `published: true`、`readiness: publication_completed`。
+- 匿名 curl（不带 cookie，`Accept: text/html`）：`/`、`/workspace`、`/lab`、`/connection`、`/atlas`、`/guide` 全 200；线上入口包 SHA-256 `268ae07a88611fc3e87d6bd9efabce4b8ab492e7f5cfa1a8e06a0aff8e890f21`，与本地构建一致。
+
+**已知缺陷 / 下一步**：本地描述符恢复仍报 `sites_not_found`，但云端准备与发布均已 committed，公网版本已验证；部署源码 `2419fe4` 及其文档回填提交均未推送。真实模型生成质量与公网跨域仍未实测。
+
+---
+
 ## 2026-11-29 · QoderPeng1 · 二十三轮：修复生成讲义公式溢出＋现场生成可视化单屏自适应（已完成）
 
 **用户指令（H）**：①「公式渲染有问题，修」——截图是学习工作台生成的讲义的截图（不是问答回答）；②「可视化实验室的图超出屏幕了，要自适应屏幕大小，用户无需滚动鼠标就能看到整张可视化图片；允许右侧栏可以滚动，修」——是新生成的可视化图片，不是样例。
