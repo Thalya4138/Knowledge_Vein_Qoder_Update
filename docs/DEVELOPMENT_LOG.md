@@ -5,13 +5,21 @@
 
 ---
 
-## 2026-11-29 · QoderWang2 · 认领：原文预览页面未加载修复
+## 2026-11-29 · QoderWang2 · 原文预览页面未加载修复
 
 **用户指令**：「哦还有原文预览页面好像没有加载出来，这个也修一下修完提交部署」。
 
-**范围**：先在生产与本地复现「源文件/原文预览」空白，锁定加载链路后只修原文预览的数据读取与错误呈现；不改 Markdown 真源、不改第三方来源声明、不接真实模型 key。用户已授权修好后提交并部署现有个人版公网；本轮不 push `main`。
+**范围**：先在生产与本地复现资源抽屉「原文预览」空白，锁定加载链路后只修 PDF 预览的数据读取、渲染与错误呈现；不改 Markdown 真源、不改第三方来源声明、不接真实模型 key、不加依赖。用户已授权修好后提交并部署现有个人版公网；本轮不 push `main`。
 
-**状态**：认领，尚未改代码。
+**定位与改法**：生产回归先确认 PDF 请求返回 200，但响应为 `application/octet-stream`，原 iframe 导航触发 `Page.downloadWillBegin`，所以页面空白并下载文件。`ResourceDrawer` 改为复用已有 `pdfjsLib()`：fetch 读取 PDF 字节，按资源链接 `#page=N` 渲染对应页到 canvas；每次 effect 自建 canvas，避免 React StrictMode 双执行时复用同一画布；加载失败显示明确提示并保留上方原文链接。预览框改为内部可滚动容器。
+
+**验证**：
+- `scripts/e2e-pdf-preview.mjs` 修复前在生产稳定变红（iframe、无 canvas、PDF 下载事件）；修复后本地 4/4 通过：桌面渲染出第 2 页、无下载、420px 窄屏完整可见且无横向溢出、控制台无应用级错误。
+- 截图：`docs/evidence/pdf-preview-1366.png`、`docs/evidence/pdf-preview-420.png`。
+- `node scripts/e2e-resource-download.mjs` 9/9、`node scripts/e2e-fix87.mjs` 12/12，讲义新标签页与资源抽屉既有交互未回归。
+- `npm run verify:content && npm run typecheck && npm run test && npm run build` 全过；**460 passed / 47 files**；构建仅有既有大 chunk 警告。
+
+**状态**：修复与本地验收完成；安全审查、提交与公网部署进度见 `HANDOFF.md` #121/#122。
 
 ---
 
