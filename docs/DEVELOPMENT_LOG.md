@@ -11,7 +11,14 @@
 
 **范围**：先用无头浏览器监听下载事件，分别点击讲义资源卡与资源抽屉「课程页（字幕下载）」定位触发点；只修资源区点击/下载边界，不改讲义真源、不改第三方来源声明、不接真实模型 key。用户已授权修好后提交、推送任务分支并部署现有个人版公网。
 
-**状态**：认领，尚未改代码。
+**状态**：已修复并完成本地验证，待提交、推送与部署。
+
+**定位与改法**：无头浏览器先监听 `Page.downloadWillBegin`、下载目录与网络请求，确认资源卡和抽屉「课程页（字幕下载）」均不下载讲义；公网将 `.md` 以 `application/octet-stream` 返回，真正触发下载的是工具栏「新标签页打开」直接链接原始文件。该链接改为站内 `/workspace?ws=…&file=…` 路由，源文件视图保留 `view=source`，不再依赖静态服务器对 Markdown 的 MIME 处理。
+
+**验证**：
+- `scripts/e2e-resource-download.mjs` 先红后绿，最终 9 项全过：真实点击新标签页进入站内阅读页且不产生下载、资源卡与课程页动作无 blob/Markdown 下载请求、阅读/源文件视图链接正确、控制台无应用级错误。
+- 截图：`docs/evidence/resource-download-regression.png`。
+- `npm run verify:content && npm run typecheck && npm run test && npm run build` 全过；**460 passed / 47 files**；构建仅有既有大 chunk 警告。
 
 ---
 
