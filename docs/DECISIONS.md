@@ -218,6 +218,14 @@ publish operation `01a20d01-687f-7aa6-bd0c-9a627b22d919`，deployment
 `position: fixed`）。影子 DOM 意味着它**不会污染我们的排版与样式**，但它是页面上的一层固定浮标——
 阅读器验收截图里会出现它，视觉底线里的"不出现装饰性元素"不能算到平台头上，写验收说明时要讲清楚。
 
+**2026-11-29 main 更新发布**：同一公开站点、同一 projectId，新 action
+`6f8b4c7c-3121-4216-9810-f843a074826d`（`spa: true`、`webDirectory: dist`）。发布自本地
+`main` `2419fe4`（在 `origin/main` `770d7c8` 上合入资源抽屉修复 `453131a`；按项目规则未 push
+`main`）。`published: true`、`readiness: publication_completed`；线上入口 `index-Z5IzskGK.js`
+与本地构建 SHA-256 完全一致。匿名 curl（不带 cookie，`Accept: text/html`）下 `/`、`/workspace`、
+`/lab`、`/connection`、`/atlas`、`/guide` 全 200。描述符恢复报 `sites_not_found`，但发布已
+committed，公网版本以匿名验收为准。**未测**：真实 key 的生成质量与公网跨域。
+
 ---
 
 ## ADR-0003 · 关系的 `explanation` / `assumptions` / `epistemic` 设为 schema 必填（2026-11-11，已采纳）
