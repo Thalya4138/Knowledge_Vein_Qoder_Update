@@ -5,6 +5,25 @@
 
 ---
 
+## 2026-11-29 · QoderWang2 · 历史面板 × 修复推送与部署回填
+
+**用户指令**：「提交推送部署」。
+
+**提交与推送**：任务分支提交 `ae0733a` 已 push 到 `task/R3-QoderWang2`；部署源码为本地 `main` `1ac5335`，包含 #115 的 main 更新、资源抽屉修复与 #116 的历史面板 × 修复。按项目规则未 push `main`。
+
+**验证**：
+- 推送前 L3 深度安全审查 0 findings。
+- 四道门全绿：`verify:content`、`typecheck`、`test` **460 passed / 47 files**、`build`。
+- `scripts/e2e-history-close.mjs` **17/17**：关联探索与实验室桌面/窄屏四场景的 × 位置、可点击性、真实点击关闭、原按钮 `aria-expanded=false`、控制台无应用级错误。
+- `scripts/e2e-fix87.mjs` **12/12**：资源抽屉贴顶、关闭按钮与标题完整、遮罩盖页眉、焦点/Esc/窄屏全宽、控制台无应用级错误。
+- 构建入口 `index-lj8sZkPG.js`；个人版公网 action `821f9916` 发布后 `published:true`、`readiness:publication_completed`。
+
+**公网匿名验收**：根路径与 `/workspace`、`/lab`、`/connection`、`/atlas`、`/guide` 六入口均以 `Accept: text/html` 请求返回 200，且都指向同一入口包。入口包 SHA-256 为 `ac8f1cd26b1780adc4afce6a6e03428d204fc7b3b18ab1adbb3aaf90a286e837`，与本地 `apps/web/dist/assets/index-lj8sZkPG.js` 一致；`ConnectionPage-Lqb7YEAr.js` 与 `LabPage-w_gFesWA.js` 的 SHA-256 也与本地一致，且分别包含 `cx-history-close`/`关闭对话历史`、`lab-history-close`/`关闭会话历史`。
+
+**已知缺陷 / 下一步**：本地 `main` 仍未 push；真实 key 生成质量与公网跨域未实测。预览面板打开结果以最终交付为准。
+
+---
+
 ## 2026-11-29 · QoderWang2 · 历史面板右上角关闭按钮
 
 **用户指令**：「一个小bug修一下就是‘历史’按钮按下之后，历史记录展开，但是覆盖住了按钮无法再次按下按钮收起，在展开页面右上角加一个×好关掉」。
