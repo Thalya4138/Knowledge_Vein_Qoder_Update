@@ -111,10 +111,10 @@ Runtime: 本地 Qoder Desktop        # 或 非本地 / CI
 
 | 项 | 值 |
 | --- | --- |
-| 最新接龙条目 | §4.5 #93（QoderPeng1，2026-11-28，**扫描 PDF 全工作台化完成**——多章整章页图 1100px/40 张分批＋整理/讲义双面板续轮输入窗口＋deskLesson 逐节书页图 uses 校验；四道门 407 tests·43 files 全绿、e2e `e2e-scan-ask.mjs` 33/33、截图六张目检正常）；**#86–#93 整条扫描 PDF 系列（问答 → 整理 → 水印模板 → 老浏览器补丁 → 全工作台化）全部只在本地 main 工作树完成，未提交、未推送、未部署（只改不提交，用户惯例）**；真实视觉模型质量与真实供应商图片上限仍未实测（待用户 key）；#84 验收修复五项、#82 逐节生成、#80 实验室重构均已随 PR #9 并进 main（`b07e554`） |
-| 分支 | 本目录自 #66 起是 Git 仓库，remote 同 `branch-mindmap`（`Thalya4138/Knowledge_Vein_Qoder`）。**当前本地主分支 `main` = `origin/main` = `b07e554`**（PR #9 已把 `task/R3-QoderWang2` 的 R3 全系＋验收修复合入）；`task/R3-QoderWang2` 已并入 main 不必再动；**工作树另含 #86–#93 全部在制品（未提交）**，含扫描 PDF 系列代码/测试/提示词/证据 |
+| 最新接龙条目 | §4.5 #122（QoderWang2，2026-11-29，**原文预览已提交、推送并部署**——`0bf03c9`，L3 0 findings；个人版公网已发布，六深链 200、包哈希一致、生产 PDF 回归 4/4） |
+| 分支 | 本目录自 #66 起是 Git 仓库，remote 同 `branch-mindmap`（`Thalya4138/Knowledge_Vein_Qoder`）。**本轮从 `fd1db1c` 新建 `task/R3-QoderWang2-source-preview`，修复提交 `0bf03c9` 已推送**；`task/R3-QoderWang2-resource-download` 已推送到 `fd1db1c`；main 仍按项目规则未 push；旧远端分支状态不变 |
 | 合并状态 | PR #1–#6 已进 `main`（T0-0 / T0-2 / T1-1 / T0-1 全部在内）。`task/T0-2-QoderWang1` 上未合并的 5 个文档提交已由 #18 并入，**该分支不必再开 PR**；某条分支差多少用 `git log --oneline origin/main..<branch>` 现取，别在文档里写条数 |
-| 下一位的入口 | ① **#86–#93 扫描 PDF 系列在本地 main 工作树未提交**——提交/推送/部署全部待用户授权（只改不提交是用户惯例）；② 真实视觉模型（用户 key）下的目录读取、多章页图、逐节讲义与修订质量未实测，40 张/请求阈值与 1100px 长边待真实供应商校准；③ deskAsk 多章仍单命中、扫描件「补进笔记」出处写回与 OCR 未做；④ 旧余量（真实模型生成质量与 BYOK 公网跨域、`probe/` 残留清理、团队版/公网站部署）仍开放 |
+| 下一位的入口 | ① 本地 main 的修复与文档回填提交未 push，是否推送由用户定；② 真实视觉模型（用户 key）下的目录读取、多章页图、逐节讲义与修订质量未实测，40 张/请求阈值与 1100px 长边待真实供应商校准；③ deskAsk 多章仍单命中、扫描件「补进笔记」出处写回与 OCR 未做；④ 旧余量（真实模型生成质量与 BYOK 公网跨域、`probe/` 残留清理、团队版站点处置）仍开放 |
 | 还欠谁的 | ② D-2、⑤ 团队版站点处置、⑧ 评委路线、⑩ 方向反馈；⑪ **R2-L4 关联探索版本已发布并匿名验收通过**（#52 / #53，公网 `vein-probe-personal-dx7phlm8g8e.qoder.zone`），余真实 key 生成质量与 BYOK 公网跨域实测、桌面视觉 QA、`probe/` 残留清理、PR 合并 main 仍待用户定 |
 
 （旧版表格存档如下，保留原样以便追溯。）
@@ -192,41 +192,43 @@ CI 改写未经远端验证。
 
 ### 4.3 任务看板
 
-| 任务 | 状态 | 前置 |
-| --- | --- | --- |
-| T0-0 部署探针 | **四项在匿名可达的公网地址实测通过**（个人版账号，`public`）；探针修正版已发布 | 补拍 `t0-0-sites-*.png`（需打开 in-app Browser 面板） |
-| T0-2 ADR-0002 | **已完成**（2026-11-14，接龙 #9）：五项选型 + 被排除方案 + 包体预算已定稿 | — |
-| T0-1 外壳 | **已合并**（PR #6，接龙 #11–#14）。路由懒加载由 #18 补上 | 无 |
-| T0-3 zod 领域类型 | 未认领 | T0-1（`TASK_T0.md` §3 的顺序） |
-| T0-4 内容校验接入 | 大部分已由 QoderWang1 完成（`verify:content` 覆盖布局与证据、Vitest、ajv schema 测试）；**CI 已在 `main` 上首跑通过**（#7） | — |
-| T1-1 解析器 | **已合并**（PR #5，接龙 #15；worktree `QODER-T1-1` 已由用户删除） | — |
-| T1-2 阅读器 UI | 未认领（前置已满足） | — |
-| T1-3 / T2–T7 | 未认领 | 各自前置 |
-| 合并 + CI 首跑 | **已完成**（PR #1–#6；CI 首跑见 #7）；T0-2 分支余下的文档提交已由 #18 并入 | — |
-| R2-L5 实验室接入与主题挂载 | **工作目录验收完成**（#58/#59）：任意工作区可进实验室、公式起点、主题挂载双向跳；**未提交、未部署** | 先并入 Git 仓库；非示例工作区手动流程需真机手测 |
-| 力学导图示例卡 | **已接入**（#58，`demoOnly`）：选择页可见、可全屏；不读当前工作区、不参与 `viz` 挂载 | 转 `MDoc` 需用户拍板 |
+**2026-11-29 收尾核对**：原看板停在 T0 阶段，已按接龙 #37–#120 改写为当前状态；逐项需求的现状在 `REQUIREMENTS_TRACE.md`，R 系列在 `IMPLEMENTATION_PLAN.md` §5.1。
 
-范围与验收看 `IMPLEMENTATION_PLAN.md` §2 与 `TASK_T0.md`，别在这里抄。
+| 任务 | 状态 | 前置 / 缺口 |
+| --- | --- | --- |
+| T0 地基（探针、ADR-0002、外壳、校验） | **已合并**（PR #1–#6，CI 首跑 #7） | T0-3 zod 领域类型**未做**：字段契约由 `schemas/*.json` + ajv 测试（`domain/schemas.test.ts`）+ `verify:content` 承担，比赛版不再补 |
+| R0–R1b 封面、工作台、阅读器 | **已合并并上线**（#37 #42） | — |
+| R2 存储与同步（L0–L7） | **已合并并上线**（#38 #68 #69） | 工作区整体导出为本机文件夹未做 |
+| R3 / R4 工作台 AI（整理、资源发现、逐节讲义、问答） | **已合并并上线**（#79 #82 #84）；扫描 PDF 全链路与页码索引（#86–#113） | 真实模型质量未系统评测；deskAsk 多章仍单命中；扫描件「补进笔记」出处写回与 OCR 未做（§4.0） |
+| 关联探索（三模式） | **已合并并上线**（#43–#57） | — |
+| 可视化实验室（预置 + 现场生成） | **已合并并上线**（#58 #59 #69 #80） | — |
+| 认知记忆图谱（导图 + 记忆自测） | **已合并并上线**（#27 #38 #40） | 智能出题（`atlas.quiz`）、关系过滤器未做 |
+| 后台任务保活、断点续看 | **已合并并上线**（#100 #101 #108） | — |
+| 导览、入门文档、英文、README | **已上线**（#68 #70 #72 #73） | — |
+| 公网部署 | **个人版公网在线**，最近一次发布与匿名验收 #119 | 本地 main 的修复与回填提交未 push（是否推送由用户定） |
+| 原文预览未加载修复 | **进行中**（#120 认领） | 完成后回填 #121 |
+| 作品帖 | **正文已定稿，待发布** | 见 `CONTEST_SUBMISSION.md` §4 未勾各项 |
+
+范围与验收看 `IMPLEMENTATION_PLAN.md` §2 与 §5，别在这里抄。
 
 ### 4.4 下一位的上手清单（按顺序做，别跳步）
 
-1. **读**：`TASK_T0.md` §1 的阅读顺序（那份清单是真源，这里不重述），然后回到本文件 §4。
-2. **验**：`git fetch && git checkout task/T0-0-QoderWang1`，跑
-   `npm ci && npm run verify:content && npm run typecheck && npm run test && npm run build`。
-   预期：校验通过、`tsc` 无输出、**18 条测试全过**、JS 产物约 271 KB（gzip 88 KB）。
-   （这是 `main` 的基线；T1-1 合入后为 64 条。**以你拉到的分支实跑为准**，别拿文档数字当验收。）
-   跑不出这些数字就先别动工——说明你拉的分支或依赖状态和卡上写的不一致。
-3. **看**：浏览器打开公网探针页（地址在 §4.2 ③），从 `/atlas` 进入，第一格应显示
-   「应用从 /atlas 直接启动」。**这一步是校准，不是验收**——它证明你手上的站点和文档描述的是同一个。
-4. **账号归属已确认，不用再做**：⑥ 已结案——发布用的个人版账号就是参赛者本人（用户 2026-11-12）。
-   但**如果你换了账号再发布，这条要重新确认一次**，链接归属跟着账号走。
-5. **下一件该做的**：**T0-3 zod 领域类型**（T0-1、T0-2 均已完成，见 §4.3），
-   按 `TASK_T0.md` §3 做。
-6. **不要做**：不 push `main`；不删团队版站点（⑤）；不改 `content/demo` 的数学内容与 `prompts/*.md`
-   的 rubric；不在仓库里堆构建产物（§6 第一条）；不拿 `fetch` 判深链（§6）；
+**2026-11-29 改写**：原清单是 T0 阶段的（从 `task/T0-0-QoderWang1` 起步、下一件做 T0-3），已过期。
+
+1. **读**：README → `AGENTS.md` → 本文件 §4.0 指针与 §4.5 最后几条接龙 → 本轮涉及的契约文档。
+   需求原文在 `VISION.md`，逐项现状在 `REQUIREMENTS_TRACE.md`。
+2. **对齐分支**：分支以 §4.0「分支」一栏为准，`git fetch` 后先 `git status -sb` 确认工作区干净、与远端同步；
+   某条分支差多少用 `git log --oneline origin/main..<branch>` 现取。
+3. **验**：`npm ci && npm run verify:content && npm run typecheck && npm run test && npm run build`。
+   测试条数以实跑为准（最近一次记录见 §4.5 最后一条带四道门的接龙），别拿文档数字当验收。
+   浏览器验收脚本在 `scripts/e2e-*.mjs`（用法见 README）。
+4. **注意 `dist`**：Qoder Sites 从本地 `apps/web/dist` 打包发布，不从 Git 构建——本地 `build` 会改变「将要发布的内容」，
+   发布前确认 `dist` 出自要发布的那个 commit。
+5. **不要做**：不 push `main`（除非用户明确授权）；未经授权不部署；不删团队版站点（⑤）；
+   不改 `content/demo` 的第三方来源声明；不在仓库里堆构建产物与临时输出（本目录也是 Obsidian vault）；
    不把团队版链接当公网入口贴进帖子。
-7. **时间**：截止 **2026-11-30 18:00（北京时间）**。落后就按 `IMPLEMENTATION_PLAN.md` §3 削功能，
-   但"带理由的边"和"可编辑的个人视图"不削——那是这个项目的全部主张。
+6. **时间**：截止 **2026-11-30 18:00（北京时间）**。此后只修影响评委路线的缺陷，不再开新功能；
+   决赛为线上直播路演（12/1–12/15）。
 
 ### 4.5 交接接龙（append-only，只加行）
 
@@ -349,7 +351,15 @@ CI 改写未经远端验证。
 | 112 | 2026-11-28 | QoderPeng1 | **完成二十一轮（用户指令：问「把页码文件改为存在 IndexedDB，改动工作量大不大？」，先答工作量与取舍 A/B，用户选 A 后动手）**。范围：页码索引存储从工作区文件 `.vein/scan-index.json` 迁到浏览器 IndexedDB（复用 vein-workspaces 库），不改键/内容/语义（仍是「书名:大小」→各节页区间、衍生数据、损坏返回空索引），不做旧数据迁移（已存在的 .vein/scan-index.json 被忽略，那本书下次重走整书直发重建）。改法：① `idb.ts` StoreName 增 `scanIndex`、建库清单加 `scanIndex`、DB_VERSION 2→3；② `scanIndex.ts` `loadScanIndex`/`recordScanBook` 由 readJson/writeJson 改 idbGet/idbPut，去 store 参数与 `SCAN_INDEX_PATH` 导出，记录以 `{id:'scan-index',...index}` 存进 scanIndex 库；③ `deskOrganize.ts` 两处 `loadScanIndex()`、recordScanBook 去首参、续轮文案「页码记录（.vein/scan-index.json）」→「页码记录（本机索引）」；④ `deskLesson.ts` 一处 `loadScanIndex()` + 两处注释；⑤ 三份测试改 mock（scanIndex.test 改 mock ../../store/idb；deskOrganizeScan 改断言与文案；deskLessonScan 由 readJson 按路径分发改 mock ./scanIndex）。四道门全绿（verify:content／typecheck／**447 tests**·46 files／build，测试数不变——scanIndex 3 条重写为 idb mock 版、deskLessonScan 那条退回索引改走 loadScanIndex mock） | **未提交、未推送、未部署**（只改不提交，用户惯例） | ① 不做旧数据迁移，升级后已有的 .vein/scan-index.json 被忽略，同一本书首次走一遍整书直发（多烧 token）；② 索引进 IndexedDB 后不随文件夹导出、清浏览器数据即丢（方案 A 既定代价）；③ 同二十轮：索引兜底只找回页码，整页重载后 file=null 仍渲染不了书页图需重拖 PDF | `DEVELOPMENT_LOG.md` 顶部 2026-11-28 二十一轮条 |
 | 113 | 2026-11-28 | QoderPeng1 | **完成二十二轮（用户指令 H：页码查看只用在关联探索／可视化实验室／思维导图三块，问答板块用已有的；「读整书记页码 → 取分支按 bookKey 查回页码 → 随请求返还」，页码索引共享——学习工作台读整书记下页码别的板块能查，别的板块读了学习工作台也能查）**。改法：① 新模块 `connection/pdfPages.ts`（无环）拆出页转图＋新增 `branchRange`（封顶 MAX_BRANCH_PAGES=16）与 `indexedBranchPages`（loadScanIndex→branchRange→renderPages 返回书页图），scannedPdf 改再导出、问答/整理/讲义 import 不变；② `scanIndex.ts` 加 `findBookPages` 纯函数（节名/讲名评分＋讲级兜底，本地复制切词以免引 exploreAi 成环）；③ exploreAi：`ExploreContext` 增 scanBooks，gatherContext 记扫描件，explore 命中索引就附图；④ lab：contextText 附图；⑤ mindGen：collectInput 列 PDF 教材、generateMind 逐枝按「枝 text+focus」查索引附图、visibleInput 剔除 scanBooks 不进提示词；MapGenerate 空态与材料说明纳入 PDF。四道门全绿（verify:content／typecheck／**459 tests**·47 files／build，原 447 +12） | **未提交、未推送、未部署**（只改不提交，用户惯例） | ① 书页图里抄的公式/出处无原文可核对，checkOutput 按保真删掉——枝结构借图、公式仍只来自 md 笔记；② 索引只记页码不记页图，书不在工作区或整页重载后 file=null 仍渲染不了书页图；③ 真 key 下三板块附图质量未实测 | `DEVELOPMENT_LOG.md` 顶部 2026-11-28 二十二轮条 |
 | 114 | 2026-11-29 | QoderPeng1 | **完成二十三轮（用户指令两条：① 公式渲染有问题——截图是学习工作台生成的讲义，不是问答回答；② 可视化实验室的图超出屏幕——是新生成的可视化图片，不是样例；要求整图自适应、无需滚动看全、右栏可滚）**。改法：① `styles/reader.css`：`.nr-main .katex-display` 与 `.nr-co-body .katex-display` 加 `overflow-x:auto;overflow-y:hidden;max-width:100%`（对齐 `.answer-md` 先例）；② `features/lab/shell.ts` 模板壳：`#v-stage>*` 加 max-height、svg `max-width:100%;height:auto`、canvas/img `max-width:100%;max-height:100%;object-fit:contain`；新增 `@media (min-width:881px)` 锁单屏（`html,body{height:100%;overflow:hidden}`＋`.v{height:100dvh;grid-template-rows:minmax(0,1fr)}`＋`.v-side{overflow-y:auto}`），窄屏仍上下排可滚。四道门全绿（verify:content／typecheck／**460 tests**·47 files／build，原 459 +1 shell.test 断言）；浏览器实测：demo 讲义 9 处 katex-display overflow-x=auto、首处 392>371 已栏内滚；真实 assemblePage 输出桌面 1300×820 整页不滚（scrollH=视口高）＋右栏 2716>769 内部滚＋1600px 画布缩到 850px 保比例，截图 lab-gen-desktop/narrow-fit.png | **未提交、未推送、未部署**（只改不提交，用户惯例） | ① 宽公式栏内横向滚而非缩小（KaTeX nowrap，同 .answer-md）；② 固定像素坐标的鼠标交互缩放后可能错位（壳只做显示缩进，交互自适应靠模型按 vein.stage 尺寸画）；③ 真 key 下模型生成的页面/讲义未实测 | `DEVELOPMENT_LOG.md` 顶部 2026-11-29 二十三轮条 |
-**下一位从这里接第 112 条。** **新行紧贴上一行写，中间不留空行**——空行会把表格截断 **新行紧贴上一行写，中间不留空行**——空行会把表格截断，Obsidian 与 GitHub 都会把后面的行渲染成乱码。只加行；要更正前人的条目，就在自己条目里写"更正 #N：……"。
+| 115 | 2026-11-29 | QoderWang2 | **main 更新部署回填（用户指令「帮我把main的更新部署」，发现 main 缺已上线抽屉修复后选择「带上修复再部署」）**：本地 main `2419fe4` 在 `origin/main` `770d7c8` 上合入 `453131a` 的代码/验收脚本/证据；保留 R9–R23 更新。L3 深度审查 0 findings；四道门全绿（460 tests·47 files）；e2e-fix87 12/12；构建入口 `index-Z5IzskGK.js`。个人版公网 `vein-probe-personal-dx7phlm8g8e.qoder.zone` 发布后 `published: true`，匿名文档请求根路径＋`/workspace /lab /connection /atlas /guide` 全 200，线上入口包 SHA-256 与本地一致 | 公网已发布并匿名验证；部署源码与文档回填提交均未 push | 本地描述符恢复仍报 `sites_not_found`，但云端发布已 committed；真实 key 生成质量与公网跨域未实测；是否 push main 由用户定 | 本条 + `DEVELOPMENT_LOG.md` 2026-11-29 main 更新部署回填 + `DECISIONS.md` ADR-0002 发布记录 |
+| 116 | 2026-11-29 | QoderWang2 | **历史面板 × 关闭入口（用户指令：历史展开后盖住原按钮，要求在展开面板右上角加 ×）**：关联探索与可视化实验室各加原生按钮、中英文无障碍标签与右上角样式；新增 `scripts/e2e-history-close.mjs`，修复前稳定复现按钮被面板命中，修复后桌面/窄屏四场景 17 项检查全过；四道门全绿（460 tests·47 files） | **未提交、未推送、未部署**（工作区改动） | 公网仍是 #115 版本；提交与发布由用户决定 | `DEVELOPMENT_LOG.md` 2026-11-29「历史面板右上角关闭按钮」；`docs/evidence/history-{overlay,close}-*.png` |
+| 117 | 2026-11-29 | QoderWang2 | **历史面板 × 修复提交、推送与部署回填（用户指令「提交推送部署」）**：任务分支提交 `ae0733a` 已 push `task/R3-QoderWang2`；部署源码为本地 main `1ac5335`（未 push main）。推送前 L3 深度审查 0 findings；四道门全绿（460 tests·47 files），e2e-history-close 17/17、e2e-fix87 12/12。个人版公网 action `821f9916` 发布后 `published:true`；入口 `index-lj8sZkPG.js`，根路径＋`/workspace /lab /connection /atlas /guide` 六入口匿名文档请求全 200，入口包 SHA-256 `ac8f1cd26b1780adc4afce6a6e03428d204fc7b3b18ab1adbb3aaf90a286e837` 与本地一致；`ConnectionPage-Lqb7YEAr.js`、`LabPage-w_gFesWA.js` 哈希亦一致，且分别含 `cx-history-close`/`关闭对话历史`、`lab-history-close`/`关闭会话历史` | 已提交、已 push task、公网已发布并匿名验证 | main 仍未 push；真实 key 生成质量与公网跨域未实测；预览面板结果以最终交付为准 | 本条 + `DEVELOPMENT_LOG.md` 2026-11-29「历史面板 × 修复推送与部署回填」 |
+| 118 | 2026-11-29 | QoderWang2 | **认领：修复点击讲义资源栏目触发讲义下载（用户截图：MIT 视频资源抽屉；指令「还有一个bug就是这个页面只要我点一次讲义的这个栏目它就会把讲义下载到我电脑里一次，bug修好之后提交推送部署」）**。范围：先用无头浏览器监听下载事件，分别点资源卡与抽屉「课程页（字幕下载）」定位触发点；只修资源区点击/下载边界，不改讲义真源、不改第三方来源声明、不接真实模型 key。用户已授权修好后提交、推送任务分支与部署现有个人版公网 | **进行中** | 触发点待浏览器回归确认；不得凭截图猜修 | 本条 + `DEVELOPMENT_LOG.md` 顶部认领条 |
+| 119 | 2026-11-29 | QoderWang2 | **讲义新标签页下载修复提交、推送与部署回填（接龙 #118）**：浏览器回归确认资源卡/抽屉动作不下载，根因是公网将 `.md` 返回为 `application/octet-stream`，工具栏「新标签页打开」因此下载原始讲义；改为 `/workspace?ws=…&file=…` 站内深链并保留源文件视图 `view=source`。提交 `a801d4f` 已 push `task/R3-QoderWang2-resource-download`；L3 0 findings；四道门全绿（460 tests·47 files），`e2e-resource-download` 9/9。个人版公网 action `67c5ea78` 发布后 `published:true`；线上入口与 Workspace chunk 哈希均匹配本地，六入口匿名文档请求全 200；生产无头 Chrome 真实鼠标点击进入新标签阅读页，下载事件/文件均为空，源文件参数保留，控制台无应用级错误 | 已提交、已 push task、公网已发布并完成生产回归 | main 仍未 push；真实 key 生成质量与公网跨域未实测；预览面板结果以最终交付为准 | 本条 + `DEVELOPMENT_LOG.md` 2026-11-29「讲义资源点击触发下载修复」+ `docs/evidence/resource-download-regression.png` |
+| 120 | 2026-11-29 | QoderWang2 | **认领：修复原文预览页面未加载（用户指令「哦还有原文预览页面好像没有加载出来，这个也修一下修完提交部署」）**。范围：先在生产与本地复现源文件视图空白，锁定加载链路后只修原文预览的数据读取与错误呈现；不改 Markdown 真源、不改第三方来源声明、不接真实模型 key。用户已授权修完后提交并部署现有个人版公网 | **进行中** | 先确认是路径、响应 MIME、fetch 解码还是 SourceView 渲染；不得凭“好像”猜修 | 本条 + `DEVELOPMENT_LOG.md` 顶部认领条 |
+| 121 | 2026-11-29 | QoderWang2 | **原文预览修复与本地验收（接龙 #120）**：生产 PDF 请求 200 但 MIME 为 `application/octet-stream`，原 iframe 因此下载而非显示；资源抽屉改用已有 pdf.js fetch 字节并按 `#page=N` 渲染 canvas，StrictMode 每次 effect 独立画布，失败时显示提示并保留原文链接。新增 `e2e-pdf-preview.mjs`，修复前生产稳定变红，修复后本地 4/4；讲义下载回归 9/9、抽屉回归 12/12；四道门全绿（460 tests·47 files），桌面与 420px 截图已存 | **修复与本地验收完成，待安全审查与部署** | 公网个人版部署结果由 #122 回填；main 不 push | 本条 + `DEVELOPMENT_LOG.md` 2026-11-29「原文预览页面未加载修复」+ `docs/evidence/pdf-preview-{1366,420}.png` |
+| 122 | 2026-11-29 | QoderWang2 | **原文预览修复提交、推送与公网部署回填（接龙 #121）**：提交 `0bf03c9` 已 push `task/R3-QoderWang2-source-preview`；L3 深度审查 0 findings。个人版公网 action `b5995065` 发布后 `published:true`、`readiness:publication_completed`；线上入口 `index-Ce_V9xlY.js`、`NoteReader-CzsvqAMj.js` 与 `NoteReader-aPaZwBuB.css` 哈希均匹配本地，六入口匿名请求全 200。生产 `e2e-pdf-preview` 4/4：桌面显示第 2 页、无下载、420px 窄屏无横向溢出、控制台无应用级错误 | 已提交、已 push task、公网已发布并完成生产回归 | main 仍未 push；真实 key 生成质量与公网跨域未实测 | 本条 + `DEVELOPMENT_LOG.md` 2026-11-29「原文预览页面未加载修复」+ `docs/evidence/pdf-preview-{1366,420}.png` |
+**下一位从这里接第 123 条。** **新行紧贴上一行写，中间不留空行**——空行会把表格截断 **新行紧贴上一行写，中间不留空行**——空行会把表格截断，Obsidian 与 GitHub 都会把后面的行渲染成乱码。只加行；要更正前人的条目，就在自己条目里写"更正 #N：……"。
 
 ---
 

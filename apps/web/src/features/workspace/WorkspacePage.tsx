@@ -109,6 +109,17 @@ export function WorkspacePage() {
     [params, setParams, ws.id],
   );
 
+  const openInNewTabHref = useMemo(() => {
+    if (!file) return '';
+    const next = new URLSearchParams(params);
+    next.set('ws', ws.id);
+    next.set('file', file.id);
+    if (view === 'source') next.set('view', 'source');
+    else next.delete('view');
+    next.delete('open');
+    return `/workspace?${next.toString()}`;
+  }, [file, params, view, ws.id]);
+
   const authorize = async (workspace: Workspace) => {
     try {
       const res = await restoreLocalFolder(workspace, true);
@@ -436,7 +447,7 @@ export function WorkspacePage() {
                 </button>
               )}
               {file.kind !== 'link' && !file.local && !file.browser && (
-                <a className="btn quiet" href={view === 'source' && file.sourceUrl ? file.sourceUrl : file.url} target="_blank" rel="noreferrer">
+                <a className="btn quiet" href={openInNewTabHref} target="_blank" rel="noreferrer">
                   {tr('新标签页打开', 'Open in new tab')}
                 </a>
               )}

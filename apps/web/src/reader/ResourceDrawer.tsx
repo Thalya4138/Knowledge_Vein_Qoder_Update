@@ -1,4 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { pdfjsLib } from '../features/connection/pdf';
 import { Icon } from '../ui/Icon';
 import type { DrawerModel } from './resources';
 
@@ -36,7 +38,8 @@ export function ResourceDrawer({ model, onClose }: { model: DrawerModel; onClose
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  return (
+  // 挂到 body：.main 的 z-index:1 堆叠上下文会把抽屉压到页眉（z300）之下，顶部被盖住
+  return createPortal(
     <>
       <div className="nr-scrim" onClick={onClose} aria-hidden="true" />
       <aside ref={drawerRef} className="nr-drawer" role="dialog" aria-modal="true" aria-label={`资源：${model.title}`}>
@@ -84,10 +87,68 @@ export function ResourceDrawer({ model, onClose }: { model: DrawerModel; onClose
         {model.pdfPreview && (
           <section className="nr-d-sec">
             <h3>原文预览</h3>
-            <iframe className="nr-d-frame" src={model.pdfPreview} title={`${model.title} ${model.loc}预览`} />
+            <PdfPreview src={model.pdfPreview} title={`${model.title} ${model.loc}预览`} />
           </section>
         )}
       </aside>
-    </>
+    </>,
+    document.body,
+  );
+}
+
+function PdfPreview({ src, title }: { src: string; title: string }) {
+  const frameRef = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+
+  useEffect(() => {
+    let alive = true;
+    let destroyDoc: (() => Promise<void>) | undefined;
+    let cancelRender: (() => void) | undefined;
+    const canvas = document.createElement('canvas');
+    canvas.className = 'nr-d-pdf-page';
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', title);
+    frameRef.current?.append(canvas);
+    setStatus('loading');
+
+    const load = async () => {
+      const response = await fetch(src);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const lib = await pdfjsLib();
+      const task = lib.getDocument({ data: new Uint8Array(await response.arrayBuffer()) });
+      const doc = await task.promise;
+      destroyDoc = () => task.destroy();
+      const requested = Number(new URL(src, window.location.href).hash.slice(1).match(/(?:^|&)page=(\d+)/)?.[1] ?? 1);
+      const pageNumber = Math.min(doc.numPages, Math.max(1, Number.isFinite(requested) ? requested : 1));
+      const page = await doc.getPage(pageNumber);
+      const base = page.getViewport({ scale: 1 });
+      const cssWidth = Math.max(280, (frameRef.current?.clientWidth ?? 560) - 2);
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      const viewport = page.getViewport({ scale: cssWidth * ratio / base.width });
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const render = page.render({ canvas, viewport });
+      cancelRender = () => render.cancel();
+      await render.promise;
+      page.cleanup();
+      if (alive) setStatus('ready');
+    };
+
+    load().catch(() => {
+      if (alive) setStatus('error');
+    });
+    return () => {
+      alive = false;
+      cancelRender?.();
+      void destroyDoc?.();
+      canvas.remove();
+    };
+  }, [src, title]);
+
+  return (
+    <div ref={frameRef} className="nr-d-frame">
+      {status === 'loading' && <p className="nr-d-preview-state">正在加载 PDF…</p>}
+      {status === 'error' && <p className="nr-d-preview-state nr-d-preview-error">PDF 预览加载失败，请使用上方链接打开原文。</p>}
+    </div>
   );
 }

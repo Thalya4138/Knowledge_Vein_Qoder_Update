@@ -5,6 +5,122 @@
 
 ---
 
+## 2026-11-29 · QoderJudge1 · 收尾核对：任务与需求状态文档同步
+
+**用户指令**：「现在整个任务几乎完工……请你把仓库里的任务项目核对书啥的都更新一下」。
+
+**范围**：只改状态类文档，按接龙 #37–#120、README 与 `docs/evidence/` 逐项核对后重写状态列。不改代码、不改需求原文与规格、不动 HANDOFF §4.0 指针与 §4.5 接龙（#120 修复进行中，回填由其完成）、不构建 `dist`。
+
+**改了什么**：
+- `REQUIREMENTS_TRACE.md`：§0 总览改为「无 key / 接模型」两栏；§1–§5、§7–§9 的现状列逐条更新并标证据接龙号；D-1 补核对结论（实际走了 BYOK 实时生成，示例讲义仍是人工示范）；D-2 仍未定。
+- `IMPLEMENTATION_PLAN.md`：§5.1 R1b–R7、P 的状态列；§5.6 两条已完成的待办划掉。
+- `CONTEST_SUBMISSION.md`：§3 截图清单按当前产品改写并对到 `docs/evidence/` 文件；§4 提交前检查逐项打勾或注明缺口。
+- `HANDOFF.md`：§4.3 看板与 §4.4 上手清单从 T0 阶段改写为当前状态。
+
+**怎么核对的**：证据只认接龙里写明测试 / e2e / 截图的条目；`git ls-files` 与 `git grep` 检查仓库无私人材料与形似密钥的字符串（唯一跟踪的 PDF 为示例用 MIT OCW 公开讲义）；代码中确认无 zod（T0-3 未做）、`atlas.quiz` 只在注册表登记。
+
+**如实保留的缺口**：真实模型生成质量未系统评测；语义检索、工作区整体导出为本机文件夹、智能出题、资源库汇总页、逻辑视图独立成页未做；手机实机走查无记录；帖子标题不含 `〖StudyHack〗`、本地定稿七部分 vs 模板九段，均待以天池原页要求核对；帖子第七部分图片仍为本地路径，须在天池编辑器重新上传。
+
+**状态**：文档已改，未提交。
+
+---
+
+## 2026-11-29 · QoderWang2 · 原文预览页面未加载修复
+
+**用户指令**：「哦还有原文预览页面好像没有加载出来，这个也修一下修完提交部署」。
+
+**范围**：先在生产与本地复现资源抽屉「原文预览」空白，锁定加载链路后只修 PDF 预览的数据读取、渲染与错误呈现；不改 Markdown 真源、不改第三方来源声明、不接真实模型 key、不加依赖。用户已授权修好后提交并部署现有个人版公网；本轮不 push `main`。
+
+**定位与改法**：生产回归先确认 PDF 请求返回 200，但响应为 `application/octet-stream`，原 iframe 导航触发 `Page.downloadWillBegin`，所以页面空白并下载文件。`ResourceDrawer` 改为复用已有 `pdfjsLib()`：fetch 读取 PDF 字节，按资源链接 `#page=N` 渲染对应页到 canvas；每次 effect 自建 canvas，避免 React StrictMode 双执行时复用同一画布；加载失败显示明确提示并保留上方原文链接。预览框改为内部可滚动容器。
+
+**验证**：
+- `scripts/e2e-pdf-preview.mjs` 修复前在生产稳定变红（iframe、无 canvas、PDF 下载事件）；修复后本地 4/4 通过：桌面渲染出第 2 页、无下载、420px 窄屏完整可见且无横向溢出、控制台无应用级错误。
+- 截图：`docs/evidence/pdf-preview-1366.png`、`docs/evidence/pdf-preview-420.png`。
+- `node scripts/e2e-resource-download.mjs` 9/9、`node scripts/e2e-fix87.mjs` 12/12，讲义新标签页与资源抽屉既有交互未回归。
+- `npm run verify:content && npm run typecheck && npm run test && npm run build` 全过；**460 passed / 47 files**；构建仅有既有大 chunk 警告。
+
+**提交与推送**：`task/R3-QoderWang2-source-preview` 提交 `0bf03c9`；推送前 L3 深度安全审查 0 findings；任务分支已推送。按项目规则未 push `main`。
+
+**公网部署与验收**：个人版公网 action `b5995065` 发布后 `published:true`、`readiness:publication_completed`。线上入口 `index-Ce_V9xlY.js`、`NoteReader-CzsvqAMj.js` 与 `NoteReader-aPaZwBuB.css` 的 SHA-256 均与本地构建一致；根路径及 `/workspace`、`/lab`、`/connection`、`/atlas`、`/guide` 六入口匿名请求均 200。`node scripts/e2e-pdf-preview.mjs --production` 4/4：桌面渲染第 2 页、无下载、420px 窄屏无横向溢出、控制台无应用级错误；生产截图已回填同两名文件。
+
+**状态**：已提交、已推送任务分支，个人版公网已发布并完成生产回归。
+
+---
+
+## 2026-11-29 · QoderWang2 · 认领：讲义资源点击触发下载修复
+
+**用户指令**：「还有一个bug就是这个页面只要我点一次讲义的这个栏目它就会把讲义下载到我电脑里一次，bug修好之后提交推送部署」。
+
+**范围**：先用无头浏览器监听下载事件，分别点击讲义资源卡与资源抽屉「课程页（字幕下载）」定位触发点；只修资源区点击/下载边界，不改讲义真源、不改第三方来源声明、不接真实模型 key。用户已授权修好后提交、推送任务分支并部署现有个人版公网。
+
+**状态**：已提交、已推送任务分支，个人版公网已发布并完成生产回归。
+
+**提交与推送**：`task/R3-QoderWang2-resource-download` 提交 `a801d4f`；推送前 L3 深度安全审查 0 findings。按项目规则未 push `main`。
+
+**定位与改法**：无头浏览器先监听 `Page.downloadWillBegin`、下载目录与网络请求，确认资源卡和抽屉「课程页（字幕下载）」均不下载讲义；公网将 `.md` 以 `application/octet-stream` 返回，真正触发下载的是工具栏「新标签页打开」直接链接原始文件。该链接改为站内 `/workspace?ws=…&file=…` 路由，源文件视图保留 `view=source`，不再依赖静态服务器对 Markdown 的 MIME 处理。
+
+**验证**：
+- `scripts/e2e-resource-download.mjs` 先红后绿，最终 9 项全过：真实点击新标签页进入站内阅读页且不产生下载、资源卡与课程页动作无 blob/Markdown 下载请求、阅读/源文件视图链接正确、控制台无应用级错误。
+- 截图：`docs/evidence/resource-download-regression.png`。
+- `npm run verify:content && npm run typecheck && npm run test && npm run build` 全过；**460 passed / 47 files**；构建仅有既有大 chunk 警告。
+
+**公网部署与验收**：个人版公网 action `67c5ea78` 发布后 `published:true`、`readiness:publication_completed`。线上入口 `index-BQPfbBeu.js` 与 `WorkspacePage-ZOmNxB7n.js` 的 SHA-256 均与本地构建一致；根路径与 `/workspace`、`/lab`、`/connection`、`/atlas`、`/guide` 六入口匿名文档请求均 200 且指向同一入口包。无头 Chrome 在生产页面用真实鼠标点击「新标签页打开」，成功进入站内阅读页，下载事件与下载目录均为空；源文件视图链接保留 `view=source`，控制台无应用级错误。
+
+---
+
+## 2026-11-29 · QoderWang2 · 历史面板 × 修复推送与部署回填
+
+**用户指令**：「提交推送部署」。
+
+**提交与推送**：任务分支提交 `ae0733a` 已 push 到 `task/R3-QoderWang2`；部署源码为本地 `main` `1ac5335`，包含 #115 的 main 更新、资源抽屉修复与 #116 的历史面板 × 修复。按项目规则未 push `main`。
+
+**验证**：
+- 推送前 L3 深度安全审查 0 findings。
+- 四道门全绿：`verify:content`、`typecheck`、`test` **460 passed / 47 files**、`build`。
+- `scripts/e2e-history-close.mjs` **17/17**：关联探索与实验室桌面/窄屏四场景的 × 位置、可点击性、真实点击关闭、原按钮 `aria-expanded=false`、控制台无应用级错误。
+- `scripts/e2e-fix87.mjs` **12/12**：资源抽屉贴顶、关闭按钮与标题完整、遮罩盖页眉、焦点/Esc/窄屏全宽、控制台无应用级错误。
+- 构建入口 `index-lj8sZkPG.js`；个人版公网 action `821f9916` 发布后 `published:true`、`readiness:publication_completed`。
+
+**公网匿名验收**：根路径与 `/workspace`、`/lab`、`/connection`、`/atlas`、`/guide` 六入口均以 `Accept: text/html` 请求返回 200，且都指向同一入口包。入口包 SHA-256 为 `ac8f1cd26b1780adc4afce6a6e03428d204fc7b3b18ab1adbb3aaf90a286e837`，与本地 `apps/web/dist/assets/index-lj8sZkPG.js` 一致；`ConnectionPage-Lqb7YEAr.js` 与 `LabPage-w_gFesWA.js` 的 SHA-256 也与本地一致，且分别包含 `cx-history-close`/`关闭对话历史`、`lab-history-close`/`关闭会话历史`。
+
+**已知缺陷 / 下一步**：本地 `main` 仍未 push；真实 key 生成质量与公网跨域未实测。预览面板打开结果以最终交付为准。
+
+---
+
+## 2026-11-29 · QoderWang2 · 历史面板右上角关闭按钮
+
+**用户指令**：「一个小bug修一下就是‘历史’按钮按下之后，历史记录展开，但是覆盖住了按钮无法再次按下按钮收起，在展开页面右上角加一个×好关掉」。
+
+**范围**：只修关联探索与可视化实验室的历史面板关闭入口；不改历史数据、层级或原切换逻辑，不提交、不推送、不部署、零新依赖。
+
+**复现与改法**：新增 `scripts/e2e-history-close.mjs`，用无头 Chrome 在 1366×800 与 420×800 下走 `/connection?ws=linear-algebra`、`/lab?ws=linear-algebra`。修复前四个场景均无关闭按钮；`elementFromPoint` 确认关联探索桌面/窄屏、实验室桌面的原历史按钮中心被面板命中，实验室窄屏原按钮仍可点。两处面板各加真实 `<button type="button">`，复用 `Icon name="close"`，提供中英文 `aria-label`，点击后关闭面板；标题预留右侧空间，× 定位在面板右上角并保留全局焦点样式。
+
+**验证**：
+- 回归脚本先红后绿；最终四场景共 17 项检查全过：按钮位于面板右上角 24px 内、可被真实鼠标点击、点击后面板消失、原按钮 `aria-expanded=false`、控制台无应用级错误。
+- 展开态截图：`docs/evidence/history-overlay-{connection,lab}-{1366,420}.png`；关闭后截图：`docs/evidence/history-close-{connection,lab}-{1366,420}.png`。
+- `npm run verify:content && npm run typecheck && npm run test && npm run build` 全过；**460 passed / 47 files**；构建仅有既有大 chunk 警告。
+
+**已知缺陷 / 下一步**：本轮改动仍在工作区，未提交、未推送、未部署；公网版本尚未包含此修复。
+
+---
+
+## 2026-11-29 · QoderWang2 · main 更新部署回填
+
+**用户指令**：「帮我把main的更新部署」。核对发现 `main` 的 `770d7c8` 不含已上线的资源抽屉修复 `453131a`，用户选择「带上修复再部署」。
+
+**范围**：把 `453131a` 的代码、验收脚本与证据合入本地 `main`，提交 `2419fe4`；保留 `main` 的 R9–R23 更新；继续发布到原个人版公网站点，访问范围保持 `public`。不 push `main`，不接入真实模型 key。
+
+**验证**：
+- L3 深度安全审查未发现安全问题。
+- 四道门：`verify:content`、`typecheck`、`test` **460 passed / 47 files**、`build` 全过。
+- `scripts/e2e-fix87.mjs` **12/12**：抽屉贴顶、关闭按钮与标题完整、遮罩盖页眉、焦点/Esc/窄屏全宽、控制台无应用级错误；截图 `docs/evidence/fix87-drawer-{1366,420}.png`。
+- 构建入口 `index-Z5IzskGK.js`；发布后 `published: true`、`readiness: publication_completed`。
+- 匿名 curl（不带 cookie，`Accept: text/html`）：`/`、`/workspace`、`/lab`、`/connection`、`/atlas`、`/guide` 全 200；线上入口包 SHA-256 `268ae07a88611fc3e87d6bd9efabce4b8ab492e7f5cfa1a8e06a0aff8e890f21`，与本地构建一致。
+
+**已知缺陷 / 下一步**：本地描述符恢复仍报 `sites_not_found`，但云端准备与发布均已 committed，公网版本已验证；部署源码 `2419fe4` 及其文档回填提交均未推送。真实模型生成质量与公网跨域仍未实测。
+
+---
+
 ## 2026-11-29 · QoderPeng1 · 二十三轮：修复生成讲义公式溢出＋现场生成可视化单屏自适应（已完成）
 
 **用户指令（H）**：①「公式渲染有问题，修」——截图是学习工作台生成的讲义的截图（不是问答回答）；②「可视化实验室的图超出屏幕了，要自适应屏幕大小，用户无需滚动鼠标就能看到整张可视化图片；允许右侧栏可以滚动，修」——是新生成的可视化图片，不是样例。

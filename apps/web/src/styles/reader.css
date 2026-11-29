@@ -279,7 +279,10 @@
   font-size: 13px;
 }
 .nr-d-act.primary { background: var(--nr-blue); color: #fff; }
-.nr-d-frame { width: 100%; height: 420px; border: 1px solid #dde; border-radius: 4px; }
+.nr-d-frame { width: 100%; height: 420px; overflow: auto; border: 1px solid #dde; border-radius: 4px; background: #fff; }
+.nr-d-preview-state { margin: 0; padding: 48px 24px; color: var(--ink-3); text-align: center; }
+.nr-d-preview-error { color: #8a3b2f; }
+.nr-d-pdf-page { display: block; width: 100%; height: auto; }
 
 /* ---------- 响应式：窄屏旁栏退化为内联卡片（UX §3） ---------- */
 @media (max-width: 1099px) {
