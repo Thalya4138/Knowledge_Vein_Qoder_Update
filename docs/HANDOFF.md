@@ -111,8 +111,8 @@ Runtime: 本地 Qoder Desktop        # 或 非本地 / CI
 
 | 项 | 值 |
 | --- | --- |
-| 最新接龙条目 | §4.5 #118（QoderWang2，2026-11-29，**认领：修复点击讲义资源栏目触发讲义下载**——先建浏览器回归复现，再修资源卡/抽屉动作的点击与下载边界；用户已授权修好后提交、推送任务分支并部署公网） |
-| 分支 | 本目录自 #66 起是 Git 仓库，remote 同 `branch-mindmap`（`Thalya4138/Knowledge_Vein_Qoder`）。**本轮从本地 `main` `58d26f6` 新建 `task/R3-QoderWang2-resource-download`**；`task/R3-QoderWang2` 已推送到 `ae0733a`；main 仍按项目规则未 push；旧远端分支状态不变 |
+| 最新接龙条目 | §4.5 #119（QoderWang2，2026-11-29，**讲义新标签页下载修复已提交、推送并部署**——站内深链替代原始 `.md`，L3 0 findings，本地 9 项回归与生产真实点击均无下载） |
+| 分支 | 本目录自 #66 起是 Git 仓库，remote 同 `branch-mindmap`（`Thalya4138/Knowledge_Vein_Qoder`）。**本轮任务分支 `task/R3-QoderWang2-resource-download` 已推送到 `a801d4f`**；`task/R3-QoderWang2` 已推送到 `ae0733a`；main 仍按项目规则未 push；旧远端分支状态不变 |
 | 合并状态 | PR #1–#6 已进 `main`（T0-0 / T0-2 / T1-1 / T0-1 全部在内）。`task/T0-2-QoderWang1` 上未合并的 5 个文档提交已由 #18 并入，**该分支不必再开 PR**；某条分支差多少用 `git log --oneline origin/main..<branch>` 现取，别在文档里写条数 |
 | 下一位的入口 | ① 本地 main 的修复与文档回填提交未 push，是否推送由用户定；② 真实视觉模型（用户 key）下的目录读取、多章页图、逐节讲义与修订质量未实测，40 张/请求阈值与 1100px 长边待真实供应商校准；③ deskAsk 多章仍单命中、扫描件「补进笔记」出处写回与 OCR 未做；④ 旧余量（真实模型生成质量与 BYOK 公网跨域、`probe/` 残留清理、团队版站点处置）仍开放 |
 | 还欠谁的 | ② D-2、⑤ 团队版站点处置、⑧ 评委路线、⑩ 方向反馈；⑪ **R2-L4 关联探索版本已发布并匿名验收通过**（#52 / #53，公网 `vein-probe-personal-dx7phlm8g8e.qoder.zone`），余真实 key 生成质量与 BYOK 公网跨域实测、桌面视觉 QA、`probe/` 残留清理、PR 合并 main 仍待用户定 |
@@ -353,7 +353,8 @@ CI 改写未经远端验证。
 | 116 | 2026-11-29 | QoderWang2 | **历史面板 × 关闭入口（用户指令：历史展开后盖住原按钮，要求在展开面板右上角加 ×）**：关联探索与可视化实验室各加原生按钮、中英文无障碍标签与右上角样式；新增 `scripts/e2e-history-close.mjs`，修复前稳定复现按钮被面板命中，修复后桌面/窄屏四场景 17 项检查全过；四道门全绿（460 tests·47 files） | **未提交、未推送、未部署**（工作区改动） | 公网仍是 #115 版本；提交与发布由用户决定 | `DEVELOPMENT_LOG.md` 2026-11-29「历史面板右上角关闭按钮」；`docs/evidence/history-{overlay,close}-*.png` |
 | 117 | 2026-11-29 | QoderWang2 | **历史面板 × 修复提交、推送与部署回填（用户指令「提交推送部署」）**：任务分支提交 `ae0733a` 已 push `task/R3-QoderWang2`；部署源码为本地 main `1ac5335`（未 push main）。推送前 L3 深度审查 0 findings；四道门全绿（460 tests·47 files），e2e-history-close 17/17、e2e-fix87 12/12。个人版公网 action `821f9916` 发布后 `published:true`；入口 `index-lj8sZkPG.js`，根路径＋`/workspace /lab /connection /atlas /guide` 六入口匿名文档请求全 200，入口包 SHA-256 `ac8f1cd26b1780adc4afce6a6e03428d204fc7b3b18ab1adbb3aaf90a286e837` 与本地一致；`ConnectionPage-Lqb7YEAr.js`、`LabPage-w_gFesWA.js` 哈希亦一致，且分别含 `cx-history-close`/`关闭对话历史`、`lab-history-close`/`关闭会话历史` | 已提交、已 push task、公网已发布并匿名验证 | main 仍未 push；真实 key 生成质量与公网跨域未实测；预览面板结果以最终交付为准 | 本条 + `DEVELOPMENT_LOG.md` 2026-11-29「历史面板 × 修复推送与部署回填」 |
 | 118 | 2026-11-29 | QoderWang2 | **认领：修复点击讲义资源栏目触发讲义下载（用户截图：MIT 视频资源抽屉；指令「还有一个bug就是这个页面只要我点一次讲义的这个栏目它就会把讲义下载到我电脑里一次，bug修好之后提交推送部署」）**。范围：先用无头浏览器监听下载事件，分别点资源卡与抽屉「课程页（字幕下载）」定位触发点；只修资源区点击/下载边界，不改讲义真源、不改第三方来源声明、不接真实模型 key。用户已授权修好后提交、推送任务分支与部署现有个人版公网 | **进行中** | 触发点待浏览器回归确认；不得凭截图猜修 | 本条 + `DEVELOPMENT_LOG.md` 顶部认领条 |
-**下一位从这里接第 119 条。** **新行紧贴上一行写，中间不留空行**——空行会把表格截断 **新行紧贴上一行写，中间不留空行**——空行会把表格截断，Obsidian 与 GitHub 都会把后面的行渲染成乱码。只加行；要更正前人的条目，就在自己条目里写"更正 #N：……"。
+| 119 | 2026-11-29 | QoderWang2 | **讲义新标签页下载修复提交、推送与部署回填（接龙 #118）**：浏览器回归确认资源卡/抽屉动作不下载，根因是公网将 `.md` 返回为 `application/octet-stream`，工具栏「新标签页打开」因此下载原始讲义；改为 `/workspace?ws=…&file=…` 站内深链并保留源文件视图 `view=source`。提交 `a801d4f` 已 push `task/R3-QoderWang2-resource-download`；L3 0 findings；四道门全绿（460 tests·47 files），`e2e-resource-download` 9/9。个人版公网 action `67c5ea78` 发布后 `published:true`；线上入口与 Workspace chunk 哈希均匹配本地，六入口匿名文档请求全 200；生产无头 Chrome 真实鼠标点击进入新标签阅读页，下载事件/文件均为空，源文件参数保留，控制台无应用级错误 | 已提交、已 push task、公网已发布并完成生产回归 | main 仍未 push；真实 key 生成质量与公网跨域未实测；预览面板结果以最终交付为准 | 本条 + `DEVELOPMENT_LOG.md` 2026-11-29「讲义资源点击触发下载修复」+ `docs/evidence/resource-download-regression.png` |
+**下一位从这里接第 120 条。** **新行紧贴上一行写，中间不留空行**——空行会把表格截断 **新行紧贴上一行写，中间不留空行**——空行会把表格截断，Obsidian 与 GitHub 都会把后面的行渲染成乱码。只加行；要更正前人的条目，就在自己条目里写"更正 #N：……"。
 
 ---
 
