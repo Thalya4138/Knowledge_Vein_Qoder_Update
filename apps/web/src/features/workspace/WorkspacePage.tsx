@@ -7,6 +7,7 @@ import { renameWorkspace, unregisterWorkspace } from '../../store/registry';
 import type { Workspace } from '../../store/types';
 import { Icon, type IconName } from '../../ui/Icon';
 import { AiDock, type Hit } from './AiDock';
+import { OffloadEntry } from '../offload/OffloadPanel';
 import { canEdit, FileViewer, type LocateRequest } from './FileViewer';
 import { FolderAlign } from './FolderAlign';
 import { GithubSync } from './GithubSync';
@@ -451,6 +452,7 @@ export function WorkspacePage() {
                   {tr('新标签页打开', 'Open in new tab')}
                 </a>
               )}
+              <OffloadEntry board="workspace" className="key small ws-offload" />
             </header>
             <div className="ws-content">
               <FileViewer file={file} view={view} locate={locate} editing={editing} files={allFiles} onStatus={setStatus} />

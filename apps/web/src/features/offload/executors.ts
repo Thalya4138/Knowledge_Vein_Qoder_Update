@@ -53,6 +53,15 @@ export const EXECUTORS: Executor[] = [
     note: 'kimi 的 -p 是一次性无交互模式，长任务中途没法插话，所以这里先启动再粘贴。',
     noteEn: 'kimi -p runs non-interactively, so for long tasks start it first and paste the sentence.',
   },
+  {
+    id: 'dsh',
+    name: 'DeepSeek Harness',
+    style: 'inline',
+    command: 'dsh --profile headless "{prompt}"',
+    verified: false,
+    note: 'headless 会一口气跑完再退出，中途不能插话。想边看边插话：在这个文件夹里运行 dsh web，在打开的网页里发下面那句话（dsh 以启动时所在目录为工作区）。本机尚未安装（npm 包 @deepseek-ai/dsh）。',
+    noteEn: 'headless runs to completion without interaction. To watch and steer, run dsh web in this folder and send the sentence below in its web UI (dsh uses the launch directory as its workspace). Not installed here (npm package @deepseek-ai/dsh).',
+  },
   { id: 'custom', name: '自定义命令', style: 'custom', command: '', verified: false },
 ];
 

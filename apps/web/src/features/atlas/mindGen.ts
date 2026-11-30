@@ -157,7 +157,7 @@ export async function collectInput(store: WorkspaceStore, title: string, graph: 
   };
 }
 
-const CONTRACT = `## 本次输出格式（覆盖上文「输出」一节中与此冲突的部分）
+export const CONTRACT = `## 本次输出格式（覆盖上文「输出」一节中与此冲突的部分）
 
 只输出一个 JSON 对象，不要任何解释或前后缀。结构：
 

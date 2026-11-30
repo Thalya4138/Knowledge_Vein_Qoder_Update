@@ -249,7 +249,9 @@
 }
 
 /* 入口页：历史按钮像关联探索那样立在页面右缘，与起手气泡同一行 */
-.lab > .lab-history-btn {
+.lab > .lab-corner {
+  display: flex;
+  gap: var(--s-8);
   position: absolute;
   top: calc(var(--s-64) + 8vh);
   right: calc(50% - 50vw + var(--s-16));
@@ -837,7 +839,7 @@
     padding-top: var(--s-40);
   }
 
-  .lab > .lab-history-btn {
+  .lab > .lab-corner {
     top: var(--s-16);
   }
 

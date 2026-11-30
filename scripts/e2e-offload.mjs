@@ -1,9 +1,9 @@
-// 外挂任务面板端到端：本地文件夹工作区 → 发任务 → 模拟 agent 写进度与产物 → 检查 → 全部接受 → 撤销 → 返工。
+// 本机 agent 端到端：四个板块各自的入口 → 发任务 → 模拟 agent 写进度与产物 → 检查 → 接受（讲义：撤销 / 返工）。
 // 无头浏览器点不了文件夹选择器，这里用浏览器私有文件系统（OPFS）的真目录句柄登记一个「本地文件夹」工作区，
 // 读写走的是与真实文件夹同一套 FileSystemDirectoryHandle 接口。
 // 跑法：node scripts/e2e-offload.mjs。截图进 docs/evidence/。
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
@@ -20,6 +20,37 @@ const CDP_PORT = 9352;
 const WS_ID = 'local:vein-e2e';
 const EVIDENCE = resolve('docs/evidence');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+const DEMO_NOTE = 'notes/2.1-列空间中的最近点.md';
+const demoNote = readFileSync(resolve('content/demo/linear-algebra', DEMO_NOTE), 'utf8');
+const demoGraph = readFileSync(resolve('content/demo/linear-algebra/graph.json'), 'utf8');
+const demoAnswer = readFileSync(resolve('content/demo/linear-algebra/explore/fragments.md'), 'utf8').replace(/^---[\s\S]*?---\n/, '');
+const VIZ_PLAN = {
+  title: '投影误差垂直于直线',
+  tool: 'D3.js',
+  whyTool: '平面几何',
+  see: '误差线与直线垂直',
+  controls: [{ key: 't', name: '候选点参数 t', min: -2, max: 2, step: 0.1, value: 0.5, unit: '', effect: '候选点沿直线移动' }],
+  steps: [],
+  facts: [],
+  caveat: '',
+  explain: ['一段阐释'],
+};
+const VIZ_CORE = `vein.onDraw((params) => {
+  vein.stage.innerHTML = '';
+  d3.select(vein.stage).append('svg').attr('width', 200).attr('height', 200).append('circle').attr('cx', 100).attr('cy', 100).attr('r', 20 + params.t * 5);
+});`;
+const MIND_DOC = {
+  title: '列空间中的最近点',
+  root: {
+    id: 'root',
+    text: '最近点',
+    kids: [
+      { id: 'a', text: '法方程', band: 0, src: `${DEMO_NOTE}#法方程`, kids: [] },
+      { id: 'b', text: '编造', band: 1, src: 'notes/不存在.md#x', kids: [] },
+    ],
+  },
+};
 
 const GOOD_LESSON = `# 投影
 
@@ -162,19 +193,36 @@ try {
     const get = async (path) => { try { const ps = path.split('/'); const d = await dirOf(ps.slice(0, -1), false); return await (await (await d.getFileHandle(ps.at(-1))).getFile()).text(); } catch { return null; } };`;
   const agentWrite = (files) => evaluate(`(async () => { ${OPFS} for (const [p, t] of Object.entries(${JSON.stringify(files)})) await put(p, t); return true; })()`);
   const folderRead = (path) => evaluate(`(async () => { ${OPFS} return await get(${JSON.stringify(path)}); })()`);
-  const panelText = () => evaluate(`document.querySelector('.desk-panel')?.innerText ?? ''`);
+  const drawerText = () => evaluate(`document.querySelector('.offload-drawer')?.innerText ?? ''`);
+  const panelText = drawerText;
+  const openDrawer = async (selector) => {
+    await waitFor(`document.querySelector(${JSON.stringify(selector)})`);
+    await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    await waitFor(`document.querySelector('.offload-drawer .desk-panel')`);
+    await sleep(200);
+  };
+  const closeDrawer = async () => {
+    await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await waitFor(`!document.querySelector('.offload-drawer')`);
+  };
+  const createdJobId = async () => {
+    await waitFor(`document.querySelector('.offload-launch code')`);
+    const all = await evaluate(`[...document.querySelectorAll('.offload-launch code')].map((c) => c.textContent).join('\\n')`);
+    return /\.vein\/jobs\/(j[\w-]+)\/TASK\.md/.exec(all)?.[1] ?? null;
+  };
+  const waitButton = (text, ms = 12000) => waitFor(`[...document.querySelectorAll('.offload-drawer button')].some((b) => b.textContent.trim() === ${JSON.stringify(text)} || b.textContent.includes(${JSON.stringify(text)}))`, ms);
+  const done = (note = '完成') => JSON.stringify({ state: 'done', steps: [{ title: '做完', done: true }], note, updatedAt: new Date().toISOString() });
 
   await send('Page.enable');
   await send('Runtime.enable');
 
-  // 1. 示例工作区（不是文件夹）：面板只给说明
+  // 1. 示例工作区（不是文件夹）：入口在工具栏，面板只给说明
   await navigate('/workspace');
-  await waitFor(`document.querySelector('#dock-input')`);
-  await clickAt('#dock-input');
-  await waitFor(`document.querySelector('.dock-tabs')`);
-  check('AI 框有「本机 agent」标签', await clickText('.dock-tabs button', '本机 agent'));
-  await sleep(200);
-  check('非文件夹工作区：说明只能用在本地文件夹', (await panelText()).includes('只能用在「本地文件夹」工作区'));
+  await openDrawer('.ws-toolbar .offload-entry');
+  check('工作台工具栏有「本机 agent」入口', true);
+  check('非文件夹工作区：说明只对本地文件夹开放', (await drawerText()).includes('只对「本地文件夹」工作区开放'));
+  await closeDrawer();
+  check('AI 框里不再有本机 agent 标签', !(await evaluate(`document.body.innerText.includes('本机 agent') && [...document.querySelectorAll('.dock-tabs button')].some((b) => b.textContent.includes('本机'))`)));
 
   // 2. 用 OPFS 目录句柄登记一个本地文件夹工作区
   const registered = await evaluate(`(async () => {
@@ -194,21 +242,17 @@ try {
   await waitFor(`document.querySelector('.ws-tree .ft-list li')`);
   check('文件栏读出文件夹里的讲义', true);
 
-  // 3. 发任务
-  await clickAt('#dock-input');
-  await waitFor(`document.querySelector('.dock-tabs')`);
-  await clickText('.dock-tabs button', '本机 agent');
-  await waitFor(`document.querySelector('.desk-panel.offload')`);
-  await setValue('.desk-panel.offload textarea', '投影：投影');
-  const execSelect = `.desk-panel.offload label.desk-field:last-of-type select`;
-  const setExec = await evaluate(`(() => { const s = [...document.querySelectorAll('.desk-panel.offload select')].find((x) => [...x.options].some((o) => o.value === 'claude')); if (!s) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'claude'); s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  // 3. 工作台：发讲义任务
+  await openDrawer('.ws-toolbar .offload-entry');
+  check('工作台抽屉有讲义 / 其他两类', (await drawerText()).includes('讲义') && (await drawerText()).includes('其他'));
+  await setValue('.offload-drawer textarea', '投影：投影');
+  const setExec = await evaluate(`(() => { const s = [...document.querySelectorAll('.offload-drawer select')].find((x) => [...x.options].some((o) => o.value === 'claude')); if (!s) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'claude'); s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
   check('选执行者 Claude Code', setExec);
-  void execSelect;
+  check('执行者里有 DeepSeek Harness', await evaluate(`[...document.querySelectorAll('.offload-drawer option')].some((o) => o.value === 'dsh')`));
   check('目录预览出 1 讲', (await panelText()).includes('共 1 讲'));
-  await clickText('.desk-panel.offload button', '发出任务');
-  await waitFor(`document.querySelector('.offload-launch code')`);
+  await clickText('.offload-drawer button', '发出任务');
+  const jobId = await createdJobId();
   const cmd = await evaluate(`document.querySelector('.offload-launch code').textContent`);
-  const jobId = /\.vein\/jobs\/(j[\w-]+)\/TASK\.md/.exec(cmd)?.[1];
   check('给出可复制的启动命令', cmd.startsWith('claude "读 .vein/jobs/') && Boolean(jobId), cmd);
   const task = await folderRead(`.vein/jobs/${jobId}/TASK.md`);
   check('任务包写进文件夹：TASK.md', Boolean(task?.includes('out/notes/投影.md')));
@@ -218,7 +262,7 @@ try {
 
   // 4. 模拟 agent：进行中
   await agentWrite({ [`.vein/jobs/${jobId}/status.json`]: JSON.stringify({ state: 'running', steps: [{ title: '读资料', done: true }, { title: '写「投影」', done: false }], note: '正在写第 1 讲', updatedAt: new Date().toISOString() }) });
-  await waitFor(`document.querySelector('.desk-panel')?.innerText.includes('进行中 · 1/2')`, 9000);
+  await waitFor(`document.querySelector('.offload-drawer')?.innerText.includes('进行中 · 1/2')`, 9000);
   check('面板轮询到进度 1/2', true);
   check('显示 agent 的当前说明', (await panelText()).includes('正在写第 1 讲'));
 
@@ -230,7 +274,7 @@ try {
     [`.vein/jobs/${jobId}/tmp/x.py`]: 'print(1)',
     [`.vein/jobs/${jobId}/status.json`]: JSON.stringify({ state: 'done', steps: [{ title: '读资料', done: true }, { title: '写「投影」', done: true }], note: '完成', updatedAt: new Date().toISOString() }),
   });
-  await waitFor(`[...document.querySelectorAll('.desk-panel button')].some((b) => b.textContent.includes('全部接受（2 个文件）'))`, 12000);
+  await waitButton('全部接受（2 个文件）');
   const delivered = await panelText();
   check('完成后列出 2 个可接受文件（REPORT 与 tmp 不算）', delivered.includes('交付：2 个文件'));
   check('交付后启动说明自动收起', await evaluate(`!document.querySelector('.offload-launch').open`));
@@ -238,8 +282,8 @@ try {
   await screenshot('offload-delivered-1366.png');
 
   // 6. 全部接受 → 文件进工作区、文件栏刷新
-  await clickText('.desk-panel button', '全部接受');
-  await waitFor(`[...document.querySelectorAll('.desk-panel button')].some((b) => b.textContent.includes('撤销接受'))`);
+  await clickText('.offload-drawer button', '全部接受');
+  await waitButton('撤销接受');
   check('接受后写进工作区：notes/投影.md', (await folderRead('notes/投影.md')) === GOOD_LESSON);
   check('接受后覆盖旧讲', ((await folderRead('notes/旧讲.md')) ?? '').includes('只有正文'));
   check('REPORT.md 不进工作区', (await folderRead('REPORT.md')) === null);
@@ -249,8 +293,8 @@ try {
   check('打开着的讲义被覆盖后，阅读器显示新内容', true);
 
   // 7. 撤销
-  await clickText('.desk-panel button', '撤销接受');
-  await waitFor(`![...document.querySelectorAll('.desk-panel button')].some((b) => b.textContent.includes('撤销接受'))`);
+  await clickText('.offload-drawer button', '撤销接受');
+  await waitFor(`![...document.querySelectorAll('.offload-drawer button')].some((b) => b.textContent.includes('撤销接受'))`);
   check('撤销：新文件删掉', (await folderRead('notes/投影.md')) === null);
   check('撤销：旧讲恢复原文', (await folderRead('notes/旧讲.md')) === '# 旧讲\n');
   await sleep(600);
@@ -258,22 +302,84 @@ try {
   check('撤销后阅读器不报 Failed to fetch、显示原文', !reader.includes('Failed to fetch') && !reader.includes('只有正文') && reader.includes('旧讲'), reader.slice(0, 80));
 
   // 8. 返工
-  await setValue('.desk-panel.offload textarea', '旧讲补齐四个栏目');
-  await clickText('.desk-panel button', '返工');
-  await waitFor(`document.querySelector('.desk-panel')?.innerText.includes('等待 agent 开工')`);
+  await setValue('.offload-drawer textarea', '旧讲补齐四个栏目');
+  await clickText('.offload-drawer button', '返工');
+  await waitFor(`document.querySelector('.offload-drawer')?.innerText.includes('等待 agent 开工')`);
   const reworked = await folderRead(`.vein/jobs/${jobId}/TASK.md`);
   check('返工意见追加进 TASK.md', Boolean(reworked?.includes('## 返工（第 2 轮）') && reworked.includes('> 旧讲补齐四个栏目')));
   check('返工附上程序检查出的问题', Boolean(reworked?.includes('notes/旧讲.md：')));
 
-  // 9. 窄屏
+  // 9. 窄屏：抽屉贴底、不溢出
   await send('Emulation.setDeviceMetricsOverride', { width: 420, height: 800, deviceScaleFactor: 1, mobile: true });
-  await sleep(300);
-  // 窄屏下文件栏是盖在页面上的抽屉：先收起，截到的才是面板
-  await evaluate(`document.querySelector('.ws-tree .collapse-btn')?.click()`);
-  await sleep(300);
-  const narrow = await evaluate(`(() => { const p = document.querySelector('.desk-panel.offload').getBoundingClientRect(); return { right: p.right, vw: innerWidth, overflow: document.documentElement.scrollWidth > innerWidth }; })()`);
-  check('窄屏面板不溢出', narrow.right <= narrow.vw + 1 && !narrow.overflow, JSON.stringify(narrow));
+  await sleep(400);
+  const narrow = await evaluate(`(() => { const p = document.querySelector('.offload-drawer').getBoundingClientRect(); return { left: p.left, right: p.right, vw: innerWidth, overflow: document.documentElement.scrollWidth > innerWidth }; })()`);
+  check('窄屏抽屉不溢出', narrow.left >= 0 && narrow.right <= narrow.vw + 1 && !narrow.overflow, JSON.stringify(narrow));
   await screenshot('offload-rework-420.png');
+  await send('Emulation.clearDeviceMetricsOverride');
+  await closeDrawer();
+
+  // 其余三个板块要用到示例讲义与知识节点
+  await agentWrite({ [DEMO_NOTE]: demoNote, 'graph.json': demoGraph });
+
+  // 10. 实验室：任务类型固定为可视化；agent 只交计划与核心，知脉组装预览页；接受后直接在实验室打开
+  await navigate(`/lab?ws=${encodeURIComponent(WS_ID)}`);
+  await openDrawer('.lab-corner .offload-entry');
+  check('实验室抽屉只有可视化，没有讲义', (await drawerText()).includes('想看懂什么') && !(await drawerText()).includes('目录（一行一讲'));
+  await setValue('.offload-drawer input:not([type])', '投影误差为什么垂直于直线');
+  await clickText('.offload-drawer button', '发出任务');
+  const vizId = await createdJobId();
+  check('可视化任务包要求交 core.js 与 plan.json', ((await folderRead(`.vein/jobs/${vizId}/TASK.md`)) ?? '').includes('out/viz/core.js'));
+  await agentWrite({
+    [`.vein/jobs/${vizId}/out/viz/plan.json`]: JSON.stringify(VIZ_PLAN),
+    [`.vein/jobs/${vizId}/out/viz/core.js`]: VIZ_CORE,
+    [`.vein/jobs/${vizId}/status.json`]: JSON.stringify({ state: 'running', steps: [{ title: '写核心', done: true }, { title: '自测', done: false }], note: '自测中', updatedAt: new Date().toISOString() }),
+  });
+  for (let i = 0; i < 60 && !(await folderRead(`.vein/jobs/${vizId}/preview.html`)); i++) await sleep(250);
+  const preview = await folderRead(`.vein/jobs/${vizId}/preview.html`);
+  check('进行中时组装出预览页（模板壳 + agent 的核心）', Boolean(preview?.includes('vein.onDraw') && preview.includes('<!doctype html')));
+  await agentWrite({ [`.vein/jobs/${vizId}/out/REPORT.md`]: '自测通过。', [`.vein/jobs/${vizId}/status.json`]: done() });
+  await waitButton('接受');
+  check('可视化检查通过', (await drawerText()).includes('程序检查全部通过'));
+  await screenshot('offload-lab-1366.png');
+  await clickText('.offload-drawer button', '接受');
+  await waitFor(`location.search.includes('run=')`);
+  await waitFor(`document.querySelector('.lab-bar-name')?.textContent.includes(${JSON.stringify(VIZ_PLAN.title)})`);
+  check('接受后实验室打开这张可视化', true);
+  await sleep(800);
+  check('实验室会话历史记下这一条', ((await folderRead('.vein/lab/threads.json')) ?? '').includes('gen:'));
+  // 实验打开后顶栏只留视图操作（e2e-lab-fit 的规矩），入口只在实验室首页
+  check('打开的实验顶栏不放入口', await evaluate(`!document.querySelector('.lab-bar-end .offload-entry')`));
+
+  // 11. 关联探索：交付讲义体 Markdown + 图块；接受后登记进本页的对话历史并打开
+  await navigate(`/connection?ws=${encodeURIComponent(WS_ID)}`);
+  await openDrawer('.cx-head-end .offload-entry');
+  check('关联探索抽屉有模式选择', await evaluate(`[...document.querySelectorAll('.offload-drawer option')].some((o) => o.value === 'meta')`));
+  await setValue('.offload-drawer textarea', '最小二乘、点到平面、异面直线的最短距离是同一个问题吗');
+  await clickText('.offload-drawer button', '发出任务');
+  const cxId = await createdJobId();
+  await agentWrite({ [`.vein/jobs/${cxId}/out/explore/answer.md`]: demoAnswer, [`.vein/jobs/${cxId}/out/REPORT.md`]: '写完了。', [`.vein/jobs/${cxId}/status.json`]: done() });
+  await waitButton('接受');
+  await clickText('.offload-drawer button', '接受');
+  await waitFor(`document.querySelector('.offload-drawer')?.innerText.includes('已收进对话历史')`);
+  await waitFor(`document.querySelector('.cx')?.innerText.includes('三种最短距离，同一个垂直条件')`);
+  check('接受后关联探索打开这条对话', true);
+  await sleep(1200);
+  check('对话由本页写回 .vein/explore/threads.json', ((await folderRead('.vein/explore/threads.json')) ?? '').includes('三种最短距离'));
+  await closeDrawer();
+
+  // 12. 图谱：没有导图时空状态也有入口；接受写 maps/mind.json 并重读
+  await navigate(`/atlas?ws=${encodeURIComponent(WS_ID)}`);
+  await openDrawer('.atlas-offload .offload-entry');
+  check('图谱抽屉是导图任务', (await drawerText()).includes('要求（可空）'));
+  await clickText('.offload-drawer button', '发出任务');
+  const mindId = await createdJobId();
+  await agentWrite({ [`.vein/jobs/${mindId}/out/maps/mind.json`]: JSON.stringify(MIND_DOC), [`.vein/jobs/${mindId}/out/REPORT.md`]: '导图做完。', [`.vein/jobs/${mindId}/status.json`]: done() });
+  await waitButton('接受');
+  await clickText('.offload-drawer button', '接受');
+  await waitFor(`document.body.innerText.includes('选一张图')`);
+  check('接受后图谱重读出导图', true);
+  const mind = JSON.parse((await folderRead('maps/mind.json')) ?? '{}');
+  check('maps/mind.json 写入且编造的出处被删', mind.root?.text === '最近点' && !JSON.stringify(mind).includes('不存在.md'));
 
   const appErrors = browserErrors.filter((e) => !/favicon|React Devtools|Download the React/i.test(e));
   check('控制台无应用级错误', appErrors.length === 0, appErrors.join(' | ').slice(0, 300));

@@ -1,32 +1,41 @@
 import { promptFor, type PromptSlot } from '../../ai/prompts';
 import { readJson, readText, writeJson, writeText } from '../../store/open';
 import type { WorkspaceStore } from '../../store/types';
-import { checkHtml, checkPlan, genUid, saveRun, type GenRun } from '../lab/generate';
-import { labUid, loadLabHistory, saveLabHistory, upsertTurn } from '../lab/history';
+import type { GraphLike, MDoc } from '../atlas/mindDoc';
+import { checkOutput, splitNote, type MindInput, type NoteSpan } from '../atlas/mindGen';
+import { MIND_PATH } from '../atlas/maps';
+import { checkResult, parseOutput, type Issue } from '../connection/explore';
+import { uid, type Thread, type Turn } from '../connection/threads';
+import { checkPlan, genUid, saveRun, type GenPlan, type GenRun } from '../lab/generate';
+import { assemblePage, checkCore } from '../lab/shell';
 import { capOf } from '../lab/toolCaps';
 import { checkSectionDraft, loadManifest, splitSections } from '../workspace/deskLesson';
-import { jobTitle, reworkSection, taskDoc, type JobKind, type JobSpec } from './taskDoc';
+import { EXPLORE_OUT, jobTitle, MIND_OUT, reworkSection, taskDoc, VIZ_CORE, VIZ_PLAN, type JobKind, type JobSpec, type VizSpec } from './taskDoc';
 
 /**
- * 外挂任务：把长程任务（整本讲义、高难度可视化）打成任务包放进工作区文件夹，交给本机 agent 执行。
+ * 外挂任务：把长程任务打成任务包放进当前打开的本地文件夹，交给本机 agent 执行。
  *
  *   .vein/jobs/index.json          任务清单（只记 id，列任务时不必扫整个文件夹）
  *   .vein/jobs/<id>/job.json       知脉写：规格、执行者、返工轮次、接受记录
  *   .vein/jobs/<id>/TASK.md        知脉写：agent 读的任务说明（taskDoc.ts）
  *   .vein/jobs/<id>/prompt.md      知脉写：站内同一份提示词（含共用底线）
+ *   .vein/jobs/<id>/preview.html   知脉写：可视化的组装预览（agent 自测用）
  *   .vein/jobs/<id>/status.json    agent 写：进度，断点续做靠它
- *   .vein/jobs/<id>/out/**         agent 写：产物，路径 = 接受后在工作区里的路径
+ *   .vein/jobs/<id>/out/**         agent 写：产物
  *
  * 浏览器不能启动本机程序，也不能监听文件变化：界面定时读 status.json。
- * 收货不做逐条预览（用户 2026-11-30 决定）：程序检查只报告、不拦；「全部接受」一次写入并可一步撤销。
+ * 收货不做逐条预览（用户 2026-11-30 决定）：程序检查只报告、不拦；「全部接受」一次收进工作区。
+ * 讲义 / 其他 / 导图直接写文件并可一步撤销；可视化与关联探索交给所在页面登记进它自己的历史
+ * （页面会把内存里的历史写回文件，绕过页面直接改文件会被覆盖）。
  */
 
 export const JOBS_DIR = '.vein/jobs';
 const INDEX = `${JOBS_DIR}/index.json`;
 export const jobDir = (id: string) => `${JOBS_DIR}/${id}`;
 export const outDir = (id: string) => `${jobDir(id)}/out/`;
+export const previewPath = (id: string) => `${jobDir(id)}/preview.html`;
 
-/** out/ 里这些文件是交付说明，不搬进工作区 */
+/** out/ 里这些文件是交付说明，不收进工作区 */
 const REPORT_FILES = new Set(['REPORT.md', 'PLAN.md']);
 
 export type JobState = 'waiting' | 'running' | 'done' | 'failed';
@@ -46,10 +55,12 @@ export interface JobRecord {
   executor: string;
   createdAt: string;
   rounds: { at: string; note: string }[];
-  accepted: { at: string; files: string[]; run?: string } | null;
+  /** files = 写进工作区的路径；run / thread = 交给页面登记的实验记录 / 对话 */
+  accepted: { at: string; files: string[]; run?: string; thread?: string; q?: string; mode?: string } | null;
 }
 
-const SLOT: Record<JobKind, PromptSlot> = { lesson: 'note.generate', viz: 'lab.visualize', free: 'note.generate' };
+const SLOT = (spec: JobSpec): PromptSlot =>
+  spec.kind === 'viz' ? 'lab.visualize' : spec.kind === 'explore' ? (`connection.${spec.mode}` as PromptSlot) : spec.kind === 'mind' ? 'atlas.mindmap' : 'note.generate';
 
 /** j + 月日时分 + 4 位随机：人能读出先后，也不会撞 */
 export function newJobId(now = new Date()): string {
@@ -83,14 +94,17 @@ async function loadIndex(store: WorkspaceStore): Promise<string[]> {
   }
 }
 
+function spanIdsOf(manifest: { spans?: unknown } | null): string[] {
+  return (Array.isArray(manifest?.spans) ? manifest!.spans : [])
+    .map((s) => (s && typeof s === 'object' && typeof (s as { id?: unknown }).id === 'string' ? (s as { id: string }).id : ''))
+    .filter(Boolean);
+}
+
 export async function createJob(store: WorkspaceStore, workspaceName: string, spec: JobSpec, executor: string): Promise<JobRecord> {
   const id = newJobId();
   const createdAt = nowIso();
-  const manifest = spec.kind === 'lesson' ? await loadManifest(store) : null;
-  const spanIds = (Array.isArray(manifest?.spans) ? manifest!.spans : [])
-    .map((s) => (s && typeof s === 'object' && typeof (s as { id?: unknown }).id === 'string' ? (s as { id: string }).id : ''))
-    .filter(Boolean);
-  const prompt = await promptFor(SLOT[spec.kind], store);
+  const spanIds = spec.kind === 'lesson' ? spanIdsOf(await loadManifest(store)) : [];
+  const prompt = await promptFor(SLOT(spec), store);
   const job: JobRecord = { id, kind: spec.kind, title: jobTitle(spec), spec, executor, createdAt, rounds: [], accepted: null };
   const dir = jobDir(id);
   await writeText(store, `${dir}/TASK.md`, taskDoc(id, spec, { workspace: workspaceName, spanIds, createdAt }), 'text/markdown');
@@ -101,12 +115,12 @@ export async function createJob(store: WorkspaceStore, workspaceName: string, sp
   return job;
 }
 
-export async function listJobs(store: WorkspaceStore): Promise<JobRecord[]> {
+export async function listJobs(store: WorkspaceStore, kinds?: readonly JobKind[]): Promise<JobRecord[]> {
   const out: JobRecord[] = [];
   for (const id of await loadIndex(store)) {
     try {
       const j = await readJson<JobRecord>(store, `${jobDir(id)}/job.json`);
-      if (j && j.id === id) out.push(j);
+      if (j && j.id === id && (!kinds || kinds.includes(j.kind))) out.push(j);
     } catch {
       /* 被手动删掉的任务跳过 */
     }
@@ -127,10 +141,49 @@ export async function saveJob(store: WorkspaceStore, job: JobRecord): Promise<vo
   await writeJson(store, `${jobDir(job.id)}/job.json`, job);
 }
 
+function parseJsonLoose(text: string | null): unknown {
+  if (text === null) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/* ---------- 工作区上下文：核对出处与节点 id 用 ---------- */
+
+const NOTE_FILE = /\.(md|markdown|txt)$/i;
+const SKIP = /^(maps|\.vein|探索|node_modules)\//;
+
+async function readGraph(store: WorkspaceStore): Promise<GraphLike | null> {
+  try {
+    const g = await readJson<GraphLike>(store, 'graph.json');
+    return g && Array.isArray(g.nodes) ? { nodes: g.nodes, relations: Array.isArray(g.relations) ? g.relations : [] } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 工作区里全部讲义的片段（agent 能读整个文件夹，核对时也按整个文件夹算，不按站内检索的预算截） */
+async function allSpans(store: WorkspaceStore): Promise<{ spans: NoteSpan[]; paths: Set<string> }> {
+  const entries = (await store.list('')).filter((e) => !SKIP.test(e.path));
+  const spans: NoteSpan[] = [];
+  for (const e of entries.filter((x) => NOTE_FILE.test(x.path))) {
+    const text = await readText(store, e.path);
+    if (text) spans.push(...splitNote(e.path, text));
+  }
+  return { spans, paths: new Set(entries.map((e) => e.path)) };
+}
+
+/** 正文里引用到的 `某.pdf#page=N`：文件确实在工作区里就承认（PDF 页不逐页抽字，只核对文件存在） */
+function pdfAnchors(text: string, paths: ReadonlySet<string>): string[] {
+  return [...text.matchAll(/([^\s"'`()（）《》「」，。；]+\.pdf)#page=(\d+)/gi)].filter((m) => paths.has(m[1]!)).map((m) => `${m[1]}#page=${m[2]}`);
+}
+
 /* ---------- 收货：列产物、检查 ---------- */
 
 export interface OutFile {
-  /** out/ 下的相对路径 = 接受后在工作区里的路径 */
+  /** out/ 下的相对路径（讲义 / 其他：= 接受后在工作区里的路径） */
   rel: string;
   size: number;
 }
@@ -143,6 +196,8 @@ export interface Inspection {
   issues: Record<string, string[]>;
   /** 整体问题（缺必需文件等） */
   general: string[];
+  /** 能否接受：必需的产物在、且能解析（问题只报告不拦，缺东西才拦） */
+  acceptable: boolean;
 }
 
 export function isDeliverable(rel: string): boolean {
@@ -162,66 +217,130 @@ export function checkLessonMarkdown(md: string, spanIds: ReadonlySet<string> | n
   return issues;
 }
 
-/** 可视化：page.html 过实验室的运行前检查，plan.json 过计划检查 */
-export function checkVizFiles(html: string | null, planRaw: unknown, requested: string | null): { issues: string[]; tool: string } {
+/** 可视化：计划过站内计划检查（工具必须是浏览器工具），核心过站内运行前检查，组装成页 */
+export function buildViz(planRaw: unknown, core: string | null, spec: Pick<VizSpec, 'tool'>, lang: 'zh' | 'en' = 'zh'): { plan: GenPlan | null; page: string | null; issues: string[]; tool: string | null } {
   const issues: string[] = [];
-  let tool = requested ?? 'D3.js';
-  if (planRaw === undefined) issues.push('没有 out/viz/plan.json（讲解栏会是空的）。');
+  let plan: GenPlan | null = null;
+  if (planRaw === undefined) issues.push(`没有 out/${VIZ_PLAN}。`);
+  else if (planRaw === null) issues.push(`out/${VIZ_PLAN} 不是合法的 JSON。`);
   else {
     try {
-      tool = checkPlan(planRaw, requested).tool;
+      plan = checkPlan(planRaw, spec.tool);
     } catch (e) {
       issues.push(`plan.json：${(e as Error).message}`);
     }
   }
-  const cap = capOf(tool);
-  if (!cap || cap.tier !== 'browser') {
-    issues.push(`plan.json 里的工具「${tool}」不是能在浏览器里直接运行的工具。`);
-    tool = 'WebGL';
+  const cap = plan ? capOf(plan.tool) : null;
+  if (plan && (!cap || cap.tier !== 'browser')) {
+    issues.push(`plan.json 里的工具「${plan.tool}」不是能在浏览器里直接运行的工具。`);
+    return { plan, page: null, issues, tool: plan.tool };
   }
-  if (html === null) issues.push('没有 out/viz/page.html。');
-  else issues.push(...checkHtml(html, capOf(tool)!));
-  return { issues, tool };
+  if (core === null) issues.push(`没有 out/${VIZ_CORE}。`);
+  if (!plan || !cap || core === null) return { plan, page: null, issues, tool: plan?.tool ?? null };
+  issues.push(...checkCore(core, cap));
+  return { plan, page: assemblePage(plan, cap, core, lang), issues, tool: cap.name };
 }
 
-function parseJsonLoose(text: string | null): unknown {
-  if (text === null) return undefined;
+/** 关联探索：拆出正文与图块，过站内同一套 checkResult（出处与节点 id 按整个工作区核对） */
+export async function checkExplore(store: WorkspaceStore, mode: Parameters<typeof checkResult>[1]['mode'], text: string) {
+  const [graph, { spans, paths }] = await Promise.all([readGraph(store), allSpans(store)]);
+  const anchors = new Set([...spans.map((s) => s.anchor), ...pdfAnchors(text, paths)]);
+  const ctx = { mode, nodeIds: new Set((graph?.nodes ?? []).map((n) => n.id)), anchors };
+  return checkResult(parseOutput(text), ctx);
+}
+
+const issueText = (i: Issue) => (i.level === 'removed' ? `已删：${i.text}` : i.level === 'changed' ? `已改：${i.text}` : i.text);
+
+/** 导图：组一份与站内相同结构的输入（讲义取整个文件夹），过站内同一套 checkOutput */
+export async function checkMind(store: WorkspaceStore, raw: unknown, request: string): Promise<{ doc: MDoc | null; issues: string[] }> {
+  const [graph, { spans }] = await Promise.all([readGraph(store), allSpans(store)]);
+  let existingMap: MDoc | null = null;
   try {
-    return JSON.parse(text);
+    const m = await readJson<MDoc>(store, MIND_PATH);
+    // 损坏或旧格式的导图（没有 root）不当底图，按新生成处理
+    existingMap = m && typeof m === 'object' && m.root && typeof m.root === 'object' ? m : null;
   } catch {
-    return null;
+    existingMap = null;
+  }
+  const input: MindInput = {
+    kb: null,
+    nodes: (graph?.nodes ?? []).map((n) => ({ id: n.id, title: n.title, kind: n.kind, aliases: n.aliases ?? [] })),
+    relations: (graph?.relations ?? []).map(({ id, from, to, type, explanation, assumptions, epistemic }) => ({ id, from, to, type, explanation, assumptions, epistemic })),
+    notes: spans,
+    existingMap,
+    userRequest: request || '生成一张思维导图',
+    scanBooks: [],
+  };
+  try {
+    const checked = checkOutput(raw, input);
+    return { doc: checked.doc, issues: [...checked.fixes.map((x) => `已改：${x}`), ...checked.warnings] };
+  } catch (e) {
+    return { doc: null, issues: [(e as Error).message] };
   }
 }
 
 export async function inspectJob(store: WorkspaceStore, job: JobRecord): Promise<Inspection> {
   const prefix = outDir(job.id);
   const entries = await store.list(prefix);
-  const all = entries.filter((e) => e.path.startsWith(prefix)).map((e) => ({ rel: e.path.slice(prefix.length), size: e.size }));
-  const files = all.filter((f) => isDeliverable(f.rel));
+  const files = entries
+    .filter((e) => e.path.startsWith(prefix))
+    .map((e) => ({ rel: e.path.slice(prefix.length), size: e.size }))
+    .filter((f) => isDeliverable(f.rel));
   const report = await readText(store, `${prefix}REPORT.md`);
   const issues: Record<string, string[]> = {};
   const general: string[] = [];
-  if (!files.length) general.push('out/ 里没有可接受的产物。');
   if (report === null) general.push('没有 REPORT.md 交付说明。');
+  let acceptable = files.length > 0;
+  const spec = job.spec;
 
-  if (job.spec.kind === 'lesson') {
-    const manifest = await loadManifest(store);
-    const spans = Array.isArray(manifest?.spans) ? manifest!.spans : null;
-    const spanIds = spans
-      ? new Set(spans.map((s) => (s && typeof s === 'object' && typeof (s as { id?: unknown }).id === 'string' ? (s as { id: string }).id : '')).filter(Boolean))
-      : null;
+  if (spec.kind === 'lesson') {
+    const spans = spanIdsOf(await loadManifest(store));
+    const spanIds = spans.length ? new Set(spans) : null;
     for (const f of files) {
       if (!/\.md$/i.test(f.rel)) continue;
       const md = await readText(store, prefix + f.rel);
       issues[f.rel] = md === null ? ['读不到文件。'] : checkLessonMarkdown(md, spanIds);
     }
-    for (const n of job.spec.notes) if (!files.some((f) => f.rel === n.file)) general.push(`目录里的「${n.title}」没有交付（应为 out/${n.file}）。`);
-  } else if (job.spec.kind === 'viz') {
-    const html = await readText(store, `${prefix}viz/page.html`);
-    const plan = parseJsonLoose(await readText(store, `${prefix}viz/plan.json`));
-    issues['viz/page.html'] = checkVizFiles(html, plan, job.spec.tool).issues;
+    for (const n of spec.notes) if (!files.some((f) => f.rel === n.file)) general.push(`目录里的「${n.title}」没有交付（应为 out/${n.file}）。`);
+  } else if (spec.kind === 'viz') {
+    const v = buildViz(parseJsonLoose(await readText(store, prefix + VIZ_PLAN)), await readText(store, prefix + VIZ_CORE), spec);
+    issues[VIZ_CORE] = v.issues;
+    acceptable = v.page !== null;
+  } else if (spec.kind === 'explore') {
+    const text = await readText(store, prefix + EXPLORE_OUT);
+    if (text === null) {
+      general.push(`没有 out/${EXPLORE_OUT}。`);
+      acceptable = false;
+    } else {
+      issues[EXPLORE_OUT] = (await checkExplore(store, spec.mode, text)).issues.map(issueText);
+    }
+  } else if (spec.kind === 'mind') {
+    const raw = parseJsonLoose(await readText(store, prefix + MIND_OUT));
+    if (raw === undefined || raw === null) {
+      general.push(raw === undefined ? `没有 out/${MIND_OUT}。` : `out/${MIND_OUT} 不是合法的 JSON。`);
+      acceptable = false;
+    } else {
+      const m = await checkMind(store, raw, spec.request);
+      issues[MIND_OUT] = m.issues;
+      acceptable = m.doc !== null;
+    }
   }
-  return { files, report, issues, general };
+  if (!files.length) general.push('out/ 里没有可接受的产物。');
+  return { files, report, issues, general, acceptable };
+}
+
+/** 可视化：plan 与 core 都在时组装预览页写进任务目录，供 agent 自测。内容没变就不写。返回是否写了 */
+export async function refreshPreview(store: WorkspaceStore, job: JobRecord, lang: 'zh' | 'en' = 'zh'): Promise<boolean> {
+  if (job.spec.kind !== 'viz') return false;
+  const prefix = outDir(job.id);
+  const core = await readText(store, prefix + VIZ_CORE);
+  const planRaw = parseJsonLoose(await readText(store, prefix + VIZ_PLAN));
+  if (core === null || !planRaw) return false;
+  const { page } = buildViz(planRaw, core, job.spec, lang);
+  if (!page) return false;
+  if ((await readText(store, previewPath(job.id))) === page) return false;
+  await writeText(store, previewPath(job.id), page, 'text/html');
+  return true;
 }
 
 /* ---------- 接受 / 撤销 / 返工 / 丢弃 ---------- */
@@ -229,9 +348,14 @@ export async function inspectJob(store: WorkspaceStore, job: JobRecord): Promise
 export interface AcceptSnapshot {
   /** 工作区路径 → 接受前的内容（null = 原来没有） */
   before: { path: string; data: Blob | null }[];
-  /** 可视化：新建的实验记录 id */
-  run?: string;
 }
+
+/** 接受的结果：页面据此刷新或登记 */
+export type AcceptOutcome =
+  | { kind: 'files'; files: string[] }
+  | { kind: 'mind' }
+  | { kind: 'run'; run: GenRun }
+  | { kind: 'thread'; thread: Thread };
 
 /**
  * 读出文件内容的**副本**。本地文件夹的 read() 返回的是 getFile() 的惰性 File：
@@ -247,59 +371,76 @@ async function readBlob(store: WorkspaceStore, path: string): Promise<Blob | nul
   return new Blob([await file.arrayBuffer()], { type: file.type });
 }
 
-/**
- * 全部接受。讲义 / 自由任务：out/ 下每个文件按原路径写进工作区（二进制原样）。
- * 可视化：不往工作区放 HTML，而是生成一条实验记录（.vein/lab/runs）并登记进实验室历史，直接在实验室打开。
- */
-export async function acceptJob(store: WorkspaceStore, job: JobRecord, files: OutFile[], executorName: string): Promise<{ job: JobRecord; snapshot: AcceptSnapshot }> {
-  const prefix = outDir(job.id);
-  const snapshot: AcceptSnapshot = { before: [] };
-  const written: string[] = [];
-  if (job.spec.kind === 'viz') {
-    const html = (await readText(store, `${prefix}viz/page.html`)) ?? '';
-    const planRaw = parseJsonLoose(await readText(store, `${prefix}viz/plan.json`));
-    const { issues, tool } = checkVizFiles(html, planRaw, job.spec.tool);
-    let plan;
-    try {
-      plan = checkPlan(planRaw, tool);
-    } catch {
-      plan = checkPlan({ title: job.title, see: job.spec.question }, tool);
-    }
-    const cap = capOf(tool)!;
-    const run: GenRun = {
-      id: genUid(),
-      q: job.spec.question,
-      requested: job.spec.tool,
-      tool,
-      tier: cap.tier,
-      plan,
-      code: html,
-      lang: 'html',
-      status: 'running',
-      errors: issues.filter((x) => !x.startsWith('plan.json') && !x.startsWith('没有 out/viz/plan.json')),
-      repairs: 0,
-      at: Date.now(),
-      model: `本机 agent · ${executorName}`,
-    };
-    await saveRun(store, run);
-    const history = await loadLabHistory(store);
-    await saveLabHistory(store, upsertTurn(history, { id: labUid(), q: run.q, viz: `gen:${run.id}`, at: run.at, origin: 'ask' }));
-    snapshot.run = run.id;
-    written.push(`.vein/lab/runs/${run.id}.json`);
-  } else {
-    for (const f of files) {
-      const data = await store.read(prefix + f.rel);
-      snapshot.before.push({ path: f.rel, data: await readBlob(store, f.rel) });
-      await store.write(f.rel, data);
-      written.push(f.rel);
-    }
-  }
-  const next: JobRecord = { ...job, accepted: { at: nowIso(), files: written, run: snapshot.run } };
-  await saveJob(store, next);
-  return { job: next, snapshot };
+async function writeWithSnapshot(store: WorkspaceStore, snapshot: AcceptSnapshot, path: string, data: Blob): Promise<void> {
+  snapshot.before.push({ path, data: await readBlob(store, path) });
+  await store.write(path, data);
 }
 
-/** 一步撤销：写回接受前的内容（原来没有的删掉）。可视化的实验记录留着，只从任务上摘掉「已接受」。 */
+export async function acceptJob(
+  store: WorkspaceStore,
+  job: JobRecord,
+  files: OutFile[],
+  executorName: string,
+  lang: 'zh' | 'en' = 'zh',
+): Promise<{ job: JobRecord; snapshot: AcceptSnapshot; outcome: AcceptOutcome }> {
+  const prefix = outDir(job.id);
+  const snapshot: AcceptSnapshot = { before: [] };
+  const spec = job.spec;
+  const by = `本机 agent · ${executorName}`;
+  let outcome: AcceptOutcome;
+  let accepted: NonNullable<JobRecord['accepted']>;
+
+  if (spec.kind === 'viz') {
+    const core = (await readText(store, prefix + VIZ_CORE)) ?? '';
+    const v = buildViz(parseJsonLoose(await readText(store, prefix + VIZ_PLAN)), core, spec, lang);
+    if (!v.plan || !v.page || !v.tool) throw new Error(v.issues.join('；') || '可视化产物不完整。');
+    const run: GenRun = {
+      id: genUid(),
+      q: spec.question,
+      requested: spec.tool,
+      tool: v.tool,
+      tier: 'browser',
+      plan: v.plan,
+      code: v.page,
+      core,
+      lang: 'html',
+      status: 'running',
+      errors: checkCore(core, capOf(v.tool)!),
+      repairs: 0,
+      at: Date.now(),
+      model: by,
+    };
+    await saveRun(store, run);
+    outcome = { kind: 'run', run };
+    accepted = { at: nowIso(), files: [], run: run.id, q: run.q };
+  } else if (spec.kind === 'explore') {
+    const text = (await readText(store, prefix + EXPLORE_OUT)) ?? '';
+    const { result, issues } = await checkExplore(store, spec.mode, text);
+    const turn: Turn = { id: uid('u'), ask: spec.ask, files: spec.materials.map((name) => ({ kind: 'workspace', name })), result, issues, at: Date.now(), origin: 'model', model: by };
+    const thread: Thread = { id: uid('t'), mode: spec.mode, title: result.title, at: turn.at, turns: [turn] };
+    outcome = { kind: 'thread', thread };
+    accepted = { at: nowIso(), files: [], thread: thread.id, mode: spec.mode };
+  } else if (spec.kind === 'mind') {
+    const m = await checkMind(store, parseJsonLoose(await readText(store, prefix + MIND_OUT)), spec.request);
+    if (!m.doc) throw new Error(m.issues.join('；') || '导图产物不完整。');
+    await writeWithSnapshot(store, snapshot, MIND_PATH, new Blob([JSON.stringify(m.doc)], { type: 'application/json' }));
+    outcome = { kind: 'mind' };
+    accepted = { at: nowIso(), files: [MIND_PATH] };
+  } else {
+    const written: string[] = [];
+    for (const f of files) {
+      await writeWithSnapshot(store, snapshot, f.rel, await store.read(prefix + f.rel));
+      written.push(f.rel);
+    }
+    outcome = { kind: 'files', files: written };
+    accepted = { at: nowIso(), files: written };
+  }
+  const next: JobRecord = { ...job, accepted };
+  await saveJob(store, next);
+  return { job: next, snapshot, outcome };
+}
+
+/** 一步撤销：写回接受前的内容（原来没有的删掉）。只对写了文件的任务有意义。 */
 export async function undoAccept(store: WorkspaceStore, job: JobRecord, snapshot: AcceptSnapshot): Promise<JobRecord> {
   for (const b of [...snapshot.before].reverse()) {
     if (b.data === null) await store.remove(b.path).catch(() => undefined);

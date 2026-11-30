@@ -10,6 +10,7 @@ import { usePrefs, useT } from '../../ui/prefs';
 import { MiniTerrain } from '../../ui/cover/Terrain';
 import { Icon } from '../../ui/Icon';
 import { loadMaps, mapWriter, MEMORY_PATH, MIND_PATH, savedLabel, type MemoryState, type WorkspaceMaps } from './maps';
+import { OffloadEntry } from '../offload/OffloadPanel';
 import { MapGenerate } from './MapGenerate';
 import { MindAssist } from './MindAssist';
 import type { MindCanvas } from './mindCanvas';
@@ -277,6 +278,12 @@ function WorkspaceAtlas({ workspace, mapId, onWorkspace }: { workspace: Workspac
         <Crumbs workspace={workspace} />
         {/* 标题只用标题字体子集里有的字；工作区名是用户内容，放在面包屑里 */}
         <h1 className="display">{t('这个工作区没有导图', 'This workspace has no map yet')}</h1>
+        {workspace.origin === 'folder' && (
+          <p className="atlas-offload">
+            {t('整门课的大导图可以交给你电脑上的 agent 慢慢做：', 'A whole-course map can go to an agent on your computer:')}
+            <OffloadEntry board="atlas" className="btn quiet" onAccepted={() => void start(false)} />
+          </p>
+        )}
         <MapGenerate
           id={workspace.id}
           name={workspace.name}
@@ -334,6 +341,10 @@ function WorkspaceAtlas({ workspace, mapId, onWorkspace }: { workspace: Workspac
               <Icon name="refresh" />
               {t('按资料更新', 'Update from notes')}
             </button>
+          )}
+          {!mechanics && map!.id === 'mind' && (
+            // 本机 agent 写进 maps/mind.json 或撤销之后，重读导图
+            <OffloadEntry board="atlas" className="btn quiet" onAccepted={() => void start(false)} onUndone={() => void start(false)} />
           )}
           <button type="button" className="btn quiet" onClick={toggleFull} aria-pressed={full} title={full ? t('退出全屏（Esc）', 'Exit full screen (Esc)') : t('全屏阅读与编辑', 'Read and edit full screen')}>
             <Icon name={full ? 'shrink' : 'expand'} />

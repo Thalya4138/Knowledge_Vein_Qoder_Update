@@ -1,0 +1,252 @@
+/* 本机 agent 抽屉（features/offload）：四个板块共用，路由按需加载，所以样式自成一体、全部限定在抽屉里 */
+.offload-drawer {
+  position: fixed;
+  top: calc(var(--header-h) + var(--s-16));
+  right: var(--s-24);
+  z-index: 400;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - var(--header-h) - var(--s-40));
+  border-radius: var(--r-outer);
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  box-shadow: var(--lift);
+  color: var(--ink);
+}
+
+.offload-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-8);
+  padding: var(--s-12) var(--s-16) var(--s-8) var(--s-24);
+}
+
+.offload-drawer-head p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.offload-drawer-head p span {
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.offload-drawer .desk-panel {
+  display: grid;
+  align-content: start;
+  gap: var(--s-12);
+  min-height: 0;
+  padding: 0 var(--s-24) var(--s-24);
+  overflow: auto;
+}
+
+.offload-drawer p {
+  margin: 0;
+}
+
+.offload-drawer .answer-foot,
+.offload-drawer .answer-where {
+  font-size: var(--t-13);
+  color: var(--ink-3);
+}
+
+.offload-drawer .answer-where {
+  color: var(--ink-2);
+}
+
+.offload-drawer .hit-sep {
+  margin: 0 var(--s-4);
+  color: var(--ink-3);
+}
+
+.offload-drawer .dock-answer {
+  display: grid;
+  gap: var(--s-8);
+}
+
+.offload-drawer .desk-field {
+  display: grid;
+  gap: var(--s-4);
+  font-size: var(--t-13);
+  color: var(--ink-2);
+}
+
+.offload-drawer .desk-attach {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+}
+
+.offload-drawer input:not([type]),
+.offload-drawer select,
+.offload-drawer textarea {
+  width: 100%;
+  padding: var(--s-8) var(--s-12);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-inner);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-14, 14px);
+}
+
+.offload-drawer textarea {
+  resize: vertical;
+  line-height: 1.6;
+}
+
+.offload-drawer .desk-attach select {
+  flex: 1;
+  width: auto;
+  min-width: 10em;
+}
+
+.offload-drawer .desk-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+}
+
+.offload-drawer .desk-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: 2px var(--s-8);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-pill);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.offload-drawer .desk-chip button {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.offload-drawer .dock-tabs {
+  display: flex;
+  gap: var(--s-4);
+}
+
+.offload-drawer .dock-tabs button {
+  padding: var(--s-4) var(--s-12);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--t-13);
+  cursor: pointer;
+}
+
+.offload-drawer .dock-tabs button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.offload-message {
+  padding: var(--s-8) var(--s-12);
+  border-radius: var(--r-inner);
+  background: var(--surface);
+}
+
+@media (max-width: 640px) {
+  .offload-drawer {
+    top: auto;
+    right: var(--s-8);
+    bottom: var(--s-8);
+    left: var(--s-8);
+    width: auto;
+    max-height: 80vh;
+  }
+}
+.offload-bar select {
+  flex: 1;
+  min-width: 10em;
+}
+
+.offload-launch {
+  display: grid;
+  gap: var(--s-8);
+  padding: var(--s-8) var(--s-12);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-inner);
+}
+
+.offload-launch summary {
+  cursor: pointer;
+  font-size: var(--t-13);
+  color: var(--ink-2);
+}
+
+.offload-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-8);
+}
+
+.offload-copy code {
+  flex: 1;
+  font-family: var(--font-mono);
+  padding: var(--s-4) var(--s-8);
+  border-radius: var(--r-inner);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: all;
+}
+
+.offload-progress {
+  display: grid;
+  gap: var(--s-4);
+}
+
+.offload-steps {
+  margin: 0;
+  padding-left: var(--s-24);
+  font-size: var(--t-13);
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+
+.offload-steps li.done {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--hairline);
+}
+
+.offload-warn {
+  color: var(--seal);
+}
+
+.offload-files {
+  margin: 0;
+  padding-left: var(--s-24);
+  font-size: var(--t-13);
+  line-height: 1.7;
+}
+
+.offload-files code {
+  font-size: 12px;
+}
+
+.offload-delivery details > summary {
+  cursor: pointer;
+  font-size: var(--t-13);
+  color: var(--ink-2);
+}
+
+.offload-done {
+  display: grid;
+  gap: var(--s-8);
+}

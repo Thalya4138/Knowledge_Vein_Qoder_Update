@@ -19,6 +19,7 @@ import type { Content } from './exporting';
 import { Inspector, type Verdicts } from './Inspector';
 import { PRESETS, presetResult } from './presets';
 import { loadThreads, saveThreads, uid, type Thread, type Turn } from './threads';
+import { OffloadEntry } from '../offload/OffloadPanel';
 import { TurnView } from './TurnView';
 import '../../styles/connection.css';
 
@@ -528,6 +529,16 @@ function Explorer({ workspace, onWorkspace }: { workspace: Workspace; onWorkspac
           ))}
         </div>
         <div className="cx-head-end">
+          <OffloadEntry
+            board="connection"
+            defaultMode={thread?.mode ?? mode}
+            onAccepted={(o) => {
+              // 本机 agent 交付的探索：登记进本页的对话历史（由本页写回文件），并打开它
+              if (o.kind !== 'thread') return;
+              mutate((all) => [o.thread, ...all]);
+              openThread(o.thread);
+            }}
+          />
           {active && (
             <button type="button" className="key small" onClick={() => openThread(null)}>
               {tr('新对话', 'New conversation')}

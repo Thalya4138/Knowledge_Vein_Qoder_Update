@@ -92,7 +92,7 @@ function toolMenu(requested: string | null): { text: string; cap: ToolCap | null
 
 const phetList = () => `## 可嵌入的 PhET 模拟（只能从这里挑 id）\n${PHET_SIMS.join('、')}\n`;
 
-function libsFor(cap: ToolCap): string {
+export function libsFor(cap: ToolCap): string {
   const libs = [...(cap.libs ?? []), ...SHARED_LIBS];
   return `## 可用的库（只能加载这些地址，原样照抄）\n${libs.map((l) => `- ${l}`).join('\n')}\n用法：${cap.hint ?? '无'}\n`;
 }
@@ -121,7 +121,7 @@ async function contextText(store: WorkspaceStore | null, graph: GraphLike | null
   }
 }
 
-const PLAN_FORMAT = `## 这一次要做的：计划（还不写代码）
+export const PLAN_FORMAT = `## 这一次要做的：计划（还不写代码）
 只输出一个 JSON 对象，不要别的文字：
 {"title":"≤16 字，说出读者会看见什么","tool":"工具名，原样照抄","whyTool":"一句：为什么这个工具最能让这件事看得见",
  "phet":"只有选 PhET 时写：清单里的 id",

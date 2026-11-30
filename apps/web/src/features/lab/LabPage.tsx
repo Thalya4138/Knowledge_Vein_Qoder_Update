@@ -12,6 +12,7 @@ import { attachViz, indexDoc, type MDoc } from '../atlas/mindDoc';
 import { AttachViz } from './AttachViz';
 import { LAB_HISTORY_PATH, labUid, loadLabHistory, saveLabHistory, turnKey, upsertTurn, type LabTurn } from './history';
 import { GenPanel } from './GenPanel';
+import { OffloadEntry } from '../offload/OffloadPanel';
 import type { GenRun } from './generate';
 import { ProjectionLab } from './ProjectionLab';
 import { RUN_STATUS_LABEL, TOOLS, toolById, vizRun, type ToolRegistration, type VisualizationRun } from './tools';
@@ -412,10 +413,13 @@ export function LabPage() {
     <div className={active ? 'lab lab-full' : 'lab'}>
       {!active && (
         <>
-      <button type="button" className="key small lab-history-btn" aria-expanded={historyOpen} onClick={() => setHistoryOpen((v) => !v)}>
-        <Icon name="history" />
-        {tr('历史', 'History')}{history.length ? ` ${history.length}` : ''}
-      </button>
+      <div className="lab-corner">
+        <OffloadEntry board="lab" />
+        <button type="button" className="key small lab-history-btn" aria-expanded={historyOpen} onClick={() => setHistoryOpen((v) => !v)}>
+          <Icon name="history" />
+          {tr('历史', 'History')}{history.length ? ` ${history.length}` : ''}
+        </button>
+      </div>
       <section className="lab-stage">
         <div className="lab-bubble">
           <span className="lab-mark" aria-hidden="true" />

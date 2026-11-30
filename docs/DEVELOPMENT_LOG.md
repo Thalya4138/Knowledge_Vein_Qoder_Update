@@ -5,6 +5,33 @@
 
 ---
 
+## 2026-11-30 · QoderWang2 · 本机 agent 第二轮：四个板块各一个入口、可视化统一外观、DeepSeek Harness
+
+**用户指令**：入口放在学习工作台的对话框里不合适，每个窗口各放一个；只做基于当前打开文件夹的；可视化要统一外观；执行者加 DeepSeek Harness；推送到新仓库。
+
+**范围**：入口从工作台 AI 框移出，四个板块工具栏各一个「本机 agent」按钮（右侧抽屉），任务类型由板块决定；新增关联探索与思维导图两类任务；可视化改为只交计划与画图核心、由站内模板壳组装。**不做**：本机桥接服务、浏览器 / GitHub 工作区支持、公网部署。
+
+**改了什么**：
+- `taskDoc.ts`：五类任务（讲义 / 其他 / 可视化 / 关联探索 / 导图）的任务说明；可视化与导图的输出格式直接引用站内契约（`PLAN_FORMAT`、`mindGen.CONTRACT`，为此导出），关联探索按模式带站内阶段要求（`STAGE_*`）。
+- `jobs.ts`：按类型检查与接受。可视化组装预览页 `.vein/jobs/<id>/preview.html` 供 agent 自测；关联探索与导图的出处、节点按整个工作区核对（agent 能读整个文件夹，不按站内检索预算截）；关联探索与可视化的结果交给所在页面登记——页面把历史放内存里合并写回，直接改文件会被覆盖。
+- `OffloadPanel.tsx`：`OffloadEntry`（按钮 + 抽屉）；自带 `styles/offload.css`（路由按需加载，样式不能依赖工作台的 CSS）。
+- 入口：工作台讲义工具栏、实验室首页「历史」旁、关联探索顶部、图谱导图工具栏与「没有导图」空状态。实验打开后的顶栏不放（`e2e-lab-fit` 守「顶栏只留视图操作」，第一版放了被它拦下）。
+- `executors.ts`：加 DeepSeek Harness（`dsh --profile headless`；用法按 npm 包 `@deepseek-ai/dsh` 0.2.2-rc.5 自带 README，本机未装）。
+- 导图核对遇到损坏的旧 `maps/mind.json`（没有 root）会崩：改为不当底图。
+
+**怎么验证的**：
+- 单测 `offload.test.ts` 23 项：五类任务说明、可视化组装与检查、关联探索用示例答案（`explore/fragments.md`）按示例工作区核对、导图编造出处被删与撤销恢复原图等。
+- 浏览器端到端 `node scripts/e2e-offload.mjs` 43 项全过：四个板块的入口与抽屉；讲义发出 → 进度 → 交付 → 接受 → 撤销 → 返工；可视化预览页生成 → 接受后实验室打开并记进历史；关联探索接受后对话进历史并由页面写回；图谱空状态发任务 → 接受后重读出导图；窄屏；控制台无错误。
+- `npm run verify:content && npm run typecheck && npm run test && npm run build` 全过，**483 passed**。回归：`e2e-tour`、`e2e-lab-fit`（105 项）、`e2e-linkage`、`e2e-history-close`、`e2e-fix87`、`e2e-resource-download`、`e2e-pdf-preview` 通过；`e2e-fix83`、`e2e-fontfix`、`e2e-lab-gen`（历史条数）、`e2e-scan-ask`、`e2e-connection-pan` 失败，在比赛版原仓库同样失败（既有问题，本轮未处理）。
+
+- 真实 agent 实测（可视化新契约）：临时文件夹发 D3.js 任务，Claude Code 无交互模式执行；后台每 15 秒按面板同样的方式组装预览页。agent 无运行授权，改为读 preview.html 里的壳代码对照核对，自行修掉两处（壳里不存在的颜色变量、读数与 caveat 角标重叠）；进度时间为真实系统时间；知脉检查零问题。无头浏览器打开预览页：veinReady 已调用、3 个滑块、拖动重画、4 步可走、控制台无错误，外观与站内生成页一致。
+
+**已知缺陷**：模板壳右栏的长控件名会把单位挤到读数旁（壳的排版问题，非本轮引入）；讲义、关联探索、导图三类还没有用真实 agent 跑过；Qoder 客户端 / Qoder CLI / DeepSeek Harness 未实测；预览页只在面板开着时生成。
+
+**状态**：已改，未提交。
+
+---
+
 ## 2026-11-30 · QoderWang2 · 外挂任务：长程任务交给本机 agent（更新版仓库）
 
 **用户指令**：超长程任务（大体量讲义、高难度可视化）能不能直接外挂给电脑上的 agent；先做文件夹交接（方案 A）；执行者多个可选（Qoder 客户端 / Qoder CLI / Codex / Claude Code / Antigravity / Kimi / 自定义）；产物不逐条预览，批量接受后不行的删掉或返工；先在更新版仓库完成并本地使用，暂不部署公网。
