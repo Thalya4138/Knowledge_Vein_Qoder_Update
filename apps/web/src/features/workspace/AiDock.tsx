@@ -11,6 +11,7 @@ import { ChangePreview } from './ChangePreview';
 import type { ChangeSet } from './changes';
 import { DeskLesson } from './LessonPanel';
 import { DeskOrganize } from './OrganizePanel';
+import { OffloadPanel } from '../offload/OffloadPanel';
 import { deskAsk, type DeskAnswer, type DeskSource } from './deskAsk';
 import { loadDeskHistory, saveDeskHistory, upsertTurn, deskUid, type DeskTurn } from './deskHistory';
 import { buildPatchChanges } from './deskPatch';
@@ -279,7 +280,7 @@ export function AiDock({
       {open && (
         <section className="dock-panel" aria-label="AI 对话">
           <header className="dock-head">
-            <span>{showHistory ? tr('对话记录（存于工作区）', 'History (saved in workspace)') : mode === 'ask' ? (current ? current.q : tr('可以这样问', 'Try asking')) : mode === 'organize' ? tr('整理资料', 'Organize material') : tr('生成讲义', 'Generate lesson')}</span>
+            <span>{showHistory ? tr('对话记录（存于工作区）', 'History (saved in workspace)') : mode === 'ask' ? (current ? current.q : tr('可以这样问', 'Try asking')) : mode === 'organize' ? tr('整理资料', 'Organize material') : mode === 'offload' ? tr('交给本机 agent', 'Hand off to a local agent') : tr('生成讲义', 'Generate lesson')}</span>
             <span className="dock-head-actions">
               {mode === 'ask' && (
                 <button type="button" className="btn quiet" onClick={() => setShowHistory((v) => !v)} aria-pressed={showHistory} disabled={history.length === 0 || busy}>
@@ -294,15 +295,17 @@ export function AiDock({
           </header>
 
           <div className="dock-tabs" role="tablist">
-            {(['ask', 'organize', 'lesson'] as const).map((m) => (
+            {(['ask', 'organize', 'lesson', 'offload'] as const).map((m) => (
               <button key={m} type="button" role="tab" aria-pressed={mode === m} onClick={() => { setMode(m); setShowHistory(false); }}>
-                {m === 'ask' ? tr('问答', 'Ask') : m === 'organize' ? tr('整理', 'Organize') : tr('生成讲义', 'Lesson')}
+                {m === 'ask' ? tr('问答', 'Ask') : m === 'organize' ? tr('整理', 'Organize') : m === 'lesson' ? tr('生成讲义', 'Lesson') : tr('本机 agent', 'Local agent')}
               </button>
             ))}
           </div>
 
           {mode === 'organize' ? (
             <DeskOrganize key={ws.id} model={gated} store={store} ws={ws} onWorkspace={onWorkspace} onStatus={status} />
+          ) : mode === 'offload' ? (
+            <OffloadPanel key={ws.id} store={store} ws={ws} files={files} lessons={lessons} onWorkspace={onWorkspace} onStatus={status} />
           ) : mode === 'lesson' ? (
             <DeskLesson key={ws.id} model={gated} store={store} ws={ws} lessons={lessons} scans={scans} onWorkspace={onWorkspace} onStatus={status} />
           ) : showHistory ? (

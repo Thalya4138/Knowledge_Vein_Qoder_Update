@@ -5,6 +5,33 @@
 
 ---
 
+## 2026-11-30 · QoderWang2 · 外挂任务：长程任务交给本机 agent（更新版仓库）
+
+**用户指令**：超长程任务（大体量讲义、高难度可视化）能不能直接外挂给电脑上的 agent；先做文件夹交接（方案 A）；执行者多个可选（Qoder 客户端 / Qoder CLI / Codex / Claude Code / Antigravity / Kimi / 自定义）；产物不逐条预览，批量接受后不行的删掉或返工；先在更新版仓库完成并本地使用，暂不部署公网。
+
+**范围**：新增 `features/offload/`，工作台 AI 框加「本机 agent」标签；修阅读器在文件被改写后报 Failed to fetch。**不做**：本机桥接服务（方案 B）、浏览器工作区自动转接、公网部署、提交与推送。
+
+**改了什么**：
+- 任务包格式与收货规则见 `docs/TASK_OFFLOAD.md`。三类任务：讲义（逐节跑 `checkSectionDraft`）、可视化（`checkHtml` + `checkPlan`，接受后生成实验记录并登记进实验室历史）、其他。
+- `executors.ts`：执行者清单与启动命令。claude / codex / agy / kimi 按本机 `--help` 核对；qodercli 本机未装，界面标「未在本机实测」。
+- `jobs.ts`：发任务、读进度（每 4 秒）、检查、全部接受（可一步撤销）、返工（意见与检查问题追加进 TASK.md）、丢弃。
+- `AGENTS.md` §1 第 4 条加外挂任务的明示例外。
+- `localFolder.ts` / `FileViewer.tsx`：打开本地文件时复制字节再建地址；文件栏重扫时阅读器重读。原因：`getFile()` 返回惰性 File，文件被改写后由它建的地址读不出来——比赛版即有，外挂任务的接受 / 撤销会频繁触发。
+
+**怎么验证的**：
+- 单测 `features/offload/offload.test.ts` 16 项，含内存工作区上的完整往返（发出 → 模拟 agent → 检查 → 接受 → 撤销 → 返工 → 丢弃；可视化接受后实验记录与历史）。
+- 浏览器端到端 `node scripts/e2e-offload.mjs` 27 项全过：用浏览器私有文件系统（OPFS）的真目录句柄登记本地文件夹工作区，走完整流程；含窄屏 420px 与控制台无错误。首轮发现撤销失败（同一惰性 File 问题，已修）。截图 `docs/evidence/offload-*.png`。
+- 真实 agent 实测：临时文件夹里发一个可视化任务（D3.js，正交投影误差为何垂直），Claude Code 无交互模式执行。产物位置、进度文件、REPORT.md 均按约定；知脉检查零问题；无头浏览器打开页面：veinReady 已调用、KaTeX 36 处、拖滑块重画、控制台无错误。实测暴露两处契约问题已改进 TASK.md：prompt.md 的「外壳 / 核心契约」与完整页面冲突；agent 估计了 updatedAt 时间。
+- `npm run verify:content && npm run typecheck && npm run test && npm run build` 全过，**476 passed / 48 files**；`e2e-fix87`、`e2e-resource-download`、`e2e-pdf-preview` 未回归。
+
+**已知缺陷**：讲义类外挂任务未做真实 agent 实测；Qoder 客户端与 Qoder CLI 未实测；可视化产物用 agent 自己的版式，与站内模板壳生成的页面外观不统一；丢弃后留空目录。
+
+**下一步**：用真实资料跑一次整本讲义任务；按需要决定可视化是否改成「只交画图核心、由模板壳组装」以统一外观。
+
+**状态**：已改，未提交。
+
+---
+
 ## 2026-11-29 · QoderJudge1 · 收尾核对：任务与需求状态文档同步
 
 **用户指令**：「现在整个任务几乎完工……请你把仓库里的任务项目核对书啥的都更新一下」。

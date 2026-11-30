@@ -7,7 +7,7 @@ import type { Attachment } from '../connection/exploreAi';
  * taskStore 只保任务（进度 + 结果），这里保面板本身的打开状态与用户已放入的资料。
  */
 
-export type DockMode = 'ask' | 'organize' | 'lesson';
+export type DockMode = 'ask' | 'organize' | 'lesson' | 'offload';
 
 export interface OrganizeDraft {
   attachments: Attachment[];
