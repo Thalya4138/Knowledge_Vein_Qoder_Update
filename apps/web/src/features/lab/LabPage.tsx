@@ -12,7 +12,7 @@ import { attachViz, indexDoc, type MDoc } from '../atlas/mindDoc';
 import { AttachViz } from './AttachViz';
 import { LAB_HISTORY_PATH, labUid, loadLabHistory, saveLabHistory, turnKey, upsertTurn, type LabTurn } from './history';
 import { GenPanel } from './GenPanel';
-import { OffloadEntry } from '../offload/OffloadPanel';
+import { OffloadEntry } from '../offload/OffloadEntry';
 import type { GenRun } from './generate';
 import { ProjectionLab } from './ProjectionLab';
 import { RUN_STATUS_LABEL, TOOLS, toolById, vizRun, type ToolRegistration, type VisualizationRun } from './tools';

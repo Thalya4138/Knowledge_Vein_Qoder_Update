@@ -250,3 +250,9 @@
   display: grid;
   gap: var(--s-8);
 }
+
+/* 面板代码按需加载时的占位：与面板同样的内边距，加载完无跳动 */
+.offload-loading {
+  margin: 0;
+  padding: var(--s-12) var(--s-24);
+}

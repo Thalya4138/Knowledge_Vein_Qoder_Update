@@ -7,7 +7,7 @@ import { renameWorkspace, unregisterWorkspace } from '../../store/registry';
 import type { Workspace } from '../../store/types';
 import { Icon, type IconName } from '../../ui/Icon';
 import { AiDock, type Hit } from './AiDock';
-import { OffloadEntry } from '../offload/OffloadPanel';
+import { OffloadEntry } from '../offload/OffloadEntry';
 import { canEdit, FileViewer, type LocateRequest } from './FileViewer';
 import { FolderAlign } from './FolderAlign';
 import { GithubSync } from './GithubSync';

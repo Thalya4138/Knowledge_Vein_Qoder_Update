@@ -292,11 +292,22 @@ try {
   await waitFor(`document.querySelector('.ws-main')?.innerText.includes('只有正文')`);
   check('打开着的讲义被覆盖后，阅读器显示新内容', true);
 
-  // 7. 撤销
+  // 6b. 整页重载：内存里的快照没了，撤销备份在任务目录的 undo/ 里，重开面板照样能撤销
+  check('撤销备份落在任务目录', Boolean(await folderRead(`.vein/jobs/${jobId}/undo/index.json`)));
+  await closeDrawer();
+  await send('Page.reload');
+  await sleep(500);
+  await waitFor(`document.readyState === 'complete' && document.querySelector('.ws-tree .ft-list li')`);
+  await openDrawer('.ws-toolbar .offload-entry');
+  await waitButton('撤销接受');
+  check('刷新页面后仍能撤销', true);
+
+  // 7. 撤销（用的是从硬盘读回的备份）
   await clickText('.offload-drawer button', '撤销接受');
   await waitFor(`![...document.querySelectorAll('.offload-drawer button')].some((b) => b.textContent.includes('撤销接受'))`);
   check('撤销：新文件删掉', (await folderRead('notes/投影.md')) === null);
   check('撤销：旧讲恢复原文', (await folderRead('notes/旧讲.md')) === '# 旧讲\n');
+  check('撤销后备份删掉', (await folderRead(`.vein/jobs/${jobId}/undo/index.json`)) === null);
   await sleep(600);
   const reader = await evaluate(`document.querySelector('.ws-main')?.innerText ?? ''`);
   check('撤销后阅读器不报 Failed to fetch、显示原文', !reader.includes('Failed to fetch') && !reader.includes('只有正文') && reader.includes('旧讲'), reader.slice(0, 80));
@@ -320,6 +331,32 @@ try {
 
   // 其余三个板块要用到示例讲义与知识节点
   await agentWrite({ [DEMO_NOTE]: demoNote, 'graph.json': demoGraph });
+
+  // 9b. 「其他」任务交了 graph.json：交付清单点名核心文件，第一次点接受只亮确认，第二次才写；撤销恢复原图
+  await openDrawer('.ws-toolbar .offload-entry');
+  await clickText('.offload-drawer button', '新任务');
+  await clickText('.offload-kinds button', '其他');
+  await setValue('.offload-drawer textarea', '统一术语，修订后的图谱按原路径交付');
+  await clickText('.offload-drawer button', '发出任务');
+  const freeId = await createdJobId();
+  await agentWrite({
+    [`.vein/jobs/${freeId}/out/graph.json`]: '{"nodes":[],"relations":[]}',
+    [`.vein/jobs/${freeId}/out/REPORT.md`]: '改了图谱。',
+    [`.vein/jobs/${freeId}/status.json`]: done(),
+  });
+  await waitButton('全部接受（1 个文件）');
+  check('交付清单点名覆盖核心文件', (await drawerText()).includes('覆盖核心文件'));
+  await clickText('.offload-drawer button', '全部接受');
+  await waitButton('确认写入核心文件');
+  check('第一次点接受只亮确认、不写文件', (await drawerText()).includes('四个板块都从它们读') && (await folderRead('graph.json')) === demoGraph);
+  await screenshot('offload-core-confirm-1366.png');
+  await clickText('.offload-drawer button', '确认写入核心文件');
+  await waitButton('撤销接受');
+  check('确认后才写入 graph.json', (await folderRead('graph.json')) === '{"nodes":[],"relations":[]}');
+  await clickText('.offload-drawer button', '撤销接受');
+  await waitFor(`![...document.querySelectorAll('.offload-drawer button')].some((b) => b.textContent.includes('撤销接受'))`);
+  check('撤销恢复原图谱', (await folderRead('graph.json')) === demoGraph);
+  await closeDrawer();
 
   // 10. 实验室：任务类型固定为可视化；agent 只交计划与核心，知脉组装预览页；接受后直接在实验室打开
   await navigate(`/lab?ws=${encodeURIComponent(WS_ID)}`);

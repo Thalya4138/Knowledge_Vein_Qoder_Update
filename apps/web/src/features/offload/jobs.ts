@@ -3,13 +3,13 @@ import { readJson, readText, writeJson, writeText } from '../../store/open';
 import type { WorkspaceStore } from '../../store/types';
 import type { GraphLike, MDoc } from '../atlas/mindDoc';
 import { checkOutput, splitNote, type MindInput, type NoteSpan } from '../atlas/mindGen';
-import { MIND_PATH } from '../atlas/maps';
+import { MEMORY_PATH, MIND_PATH } from '../atlas/maps';
 import { checkResult, parseOutput, type Issue } from '../connection/explore';
 import { uid, type Thread, type Turn } from '../connection/threads';
 import { checkPlan, genUid, saveRun, type GenPlan, type GenRun } from '../lab/generate';
 import { assemblePage, checkCore } from '../lab/shell';
 import { capOf } from '../lab/toolCaps';
-import { checkSectionDraft, loadManifest, splitSections } from '../workspace/deskLesson';
+import { checkSectionDraft, loadManifest, MANIFEST_PATH, splitSections } from '../workspace/deskLesson';
 import { EXPLORE_OUT, jobTitle, MIND_OUT, reworkSection, taskDoc, VIZ_CORE, VIZ_PLAN, type JobKind, type JobSpec, type VizSpec } from './taskDoc';
 
 /**
@@ -22,6 +22,7 @@ import { EXPLORE_OUT, jobTitle, MIND_OUT, reworkSection, taskDoc, VIZ_CORE, VIZ_
  *   .vein/jobs/<id>/preview.html   知脉写：可视化的组装预览（agent 自测用）
  *   .vein/jobs/<id>/status.json    agent 写：进度，断点续做靠它
  *   .vein/jobs/<id>/out/**         agent 写：产物
+ *   .vein/jobs/<id>/undo/          知脉写：接受前的原文件备份，刷新页面后仍能撤销
  *
  * 浏览器不能启动本机程序，也不能监听文件变化：界面定时读 status.json。
  * 收货不做逐条预览（用户 2026-11-30 决定）：程序检查只报告、不拦；「全部接受」一次收进工作区。
@@ -198,6 +199,19 @@ export interface Inspection {
   general: string[];
   /** 能否接受：必需的产物在、且能解析（问题只报告不拦，缺东西才拦） */
   acceptable: boolean;
+  /** 接受时会覆盖的已有文件（讲义 / 其他） */
+  overwrites: string[];
+  /** 交付里的核心文件：图谱、导图、资源清单。界面上要再确认一次才写 */
+  core: string[];
+}
+
+/**
+ * 核心文件：四个板块都从它们读，覆盖一次影响全站，不只是一篇讲义。
+ * 「其他」类任务按原路径交付，agent 交了同名文件就会把它们整个换掉，所以单独点名。
+ */
+const CORE_FILES = new Set(['graph.json', MIND_PATH, MEMORY_PATH, MANIFEST_PATH]);
+export function isCoreFile(path: string): boolean {
+  return CORE_FILES.has(path) || path.startsWith('maps/');
 }
 
 export function isDeliverable(rel: string): boolean {
@@ -326,7 +340,14 @@ export async function inspectJob(store: WorkspaceStore, job: JobRecord): Promise
     }
   }
   if (!files.length) general.push('out/ 里没有可接受的产物。');
-  return { files, report, issues, general, acceptable };
+  let overwrites: string[] = [];
+  let core: string[] = [];
+  if (spec.kind === 'lesson' || spec.kind === 'free') {
+    const existing = new Set((await store.list('')).map((e) => e.path));
+    overwrites = files.map((f) => f.rel).filter((rel) => existing.has(rel));
+    core = files.map((f) => f.rel).filter(isCoreFile);
+  }
+  return { files, report, issues, general, acceptable, overwrites, core };
 }
 
 /** 可视化：plan 与 core 都在时组装预览页写进任务目录，供 agent 自测。内容没变就不写。返回是否写了 */
@@ -345,9 +366,16 @@ export async function refreshPreview(store: WorkspaceStore, job: JobRecord, lang
 
 /* ---------- 接受 / 撤销 / 返工 / 丢弃 ---------- */
 
+export interface SnapshotEntry {
+  path: string;
+  /** 接受前的内容（null = 原来没有） */
+  data: Blob | null;
+  /** 接受时写进去的内容的 SHA-256：撤销前用它判断用户后来有没有改过 */
+  after: string;
+}
+
 export interface AcceptSnapshot {
-  /** 工作区路径 → 接受前的内容（null = 原来没有） */
-  before: { path: string; data: Blob | null }[];
+  before: SnapshotEntry[];
 }
 
 /** 接受的结果：页面据此刷新或登记 */
@@ -371,9 +399,84 @@ async function readBlob(store: WorkspaceStore, path: string): Promise<Blob | nul
   return new Blob([await file.arrayBuffer()], { type: file.type });
 }
 
-async function writeWithSnapshot(store: WorkspaceStore, snapshot: AcceptSnapshot, path: string, data: Blob): Promise<void> {
-  snapshot.before.push({ path, data: await readBlob(store, path) });
-  await store.write(path, data);
+async function digest(data: Blob): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', await data.arrayBuffer());
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/* 撤销备份落盘：undo/index.json 记路径与哈希，undo/<序号> 是原文件字节。刷新页面、换标签页都还在 */
+const undoDir = (id: string) => `${jobDir(id)}/undo`;
+const undoIndex = (id: string) => `${undoDir(id)}/index.json`;
+interface UndoIndex {
+  entries: { path: string; saved: string | null; after: string }[];
+}
+
+async function clearUndo(store: WorkspaceStore, id: string): Promise<void> {
+  const prefix = `${undoDir(id)}/`;
+  for (const e of await store.list(prefix)) if (e.path.startsWith(prefix)) await store.remove(e.path).catch(() => undefined);
+}
+
+async function saveSnapshot(store: WorkspaceStore, id: string, snapshot: AcceptSnapshot): Promise<void> {
+  await clearUndo(store, id);
+  const entries: UndoIndex['entries'] = [];
+  for (const [i, b] of snapshot.before.entries()) {
+    const saved = b.data === null ? null : `${undoDir(id)}/${i}`;
+    if (saved && b.data) await store.write(saved, b.data);
+    entries.push({ path: b.path, saved, after: b.after });
+  }
+  // 索引最后写：中途断了就没有索引，等于没有备份，不会拿半份备份去撤销
+  await writeJson(store, undoIndex(id), { entries } satisfies UndoIndex);
+}
+
+/** 读回落盘的撤销备份；没有或读不全时返回 null（宁可不给撤销，也不拿残缺的备份去覆盖） */
+export async function loadSnapshot(store: WorkspaceStore, id: string): Promise<AcceptSnapshot | null> {
+  let idx: UndoIndex | null;
+  try {
+    idx = await readJson<UndoIndex>(store, undoIndex(id));
+  } catch {
+    return null;
+  }
+  if (!idx || !Array.isArray(idx.entries) || !idx.entries.length) return null;
+  const before: SnapshotEntry[] = [];
+  for (const e of idx.entries) {
+    if (typeof e?.path !== 'string' || typeof e.after !== 'string') return null;
+    if (e.saved === null) {
+      before.push({ path: e.path, data: null, after: e.after });
+      continue;
+    }
+    const data = await readBlob(store, e.saved);
+    if (!data) return null;
+    before.push({ path: e.path, data, after: e.after });
+  }
+  return { before };
+}
+
+/** 接受之后又被改过（或删掉）的文件：撤销会把这些改动一起冲掉，界面要先说清楚 */
+export async function editedSinceAccept(store: WorkspaceStore, snapshot: AcceptSnapshot): Promise<string[]> {
+  const out: string[] = [];
+  for (const b of snapshot.before) {
+    const now = await readBlob(store, b.path);
+    if (!now || (await digest(now)) !== b.after) out.push(b.path);
+  }
+  return out;
+}
+
+/**
+ * 先备份、后覆盖：原内容与哈希全部落盘后才动工作区。
+ * 同一个任务返工后再接受，已备份过的路径保留最早那份原文件——撤销回到 agent 动手之前。
+ */
+async function writeAll(store: WorkspaceStore, id: string, writes: { path: string; data: Blob }[]): Promise<AcceptSnapshot> {
+  const earlier = await loadSnapshot(store, id);
+  const before: SnapshotEntry[] = [];
+  for (const w of writes) {
+    const kept = earlier?.before.find((b) => b.path === w.path);
+    before.push({ path: w.path, data: kept ? kept.data : await readBlob(store, w.path), after: await digest(w.data) });
+  }
+  for (const b of earlier?.before ?? []) if (!writes.some((w) => w.path === b.path)) before.push(b);
+  const snapshot = { before };
+  await saveSnapshot(store, id, snapshot);
+  for (const w of writes) await store.write(w.path, w.data);
+  return snapshot;
 }
 
 export async function acceptJob(
@@ -384,7 +487,7 @@ export async function acceptJob(
   lang: 'zh' | 'en' = 'zh',
 ): Promise<{ job: JobRecord; snapshot: AcceptSnapshot; outcome: AcceptOutcome }> {
   const prefix = outDir(job.id);
-  const snapshot: AcceptSnapshot = { before: [] };
+  let snapshot: AcceptSnapshot = { before: [] };
   const spec = job.spec;
   const by = `本机 agent · ${executorName}`;
   let outcome: AcceptOutcome;
@@ -423,15 +526,18 @@ export async function acceptJob(
   } else if (spec.kind === 'mind') {
     const m = await checkMind(store, parseJsonLoose(await readText(store, prefix + MIND_OUT)), spec.request);
     if (!m.doc) throw new Error(m.issues.join('；') || '导图产物不完整。');
-    await writeWithSnapshot(store, snapshot, MIND_PATH, new Blob([JSON.stringify(m.doc)], { type: 'application/json' }));
+    snapshot = await writeAll(store, job.id, [{ path: MIND_PATH, data: new Blob([JSON.stringify(m.doc)], { type: 'application/json' }) }]);
     outcome = { kind: 'mind' };
     accepted = { at: nowIso(), files: [MIND_PATH] };
   } else {
-    const written: string[] = [];
+    const writes: { path: string; data: Blob }[] = [];
     for (const f of files) {
-      await writeWithSnapshot(store, snapshot, f.rel, await store.read(prefix + f.rel));
-      written.push(f.rel);
+      const data = await readBlob(store, prefix + f.rel);
+      if (!data) throw new Error(`读不到 out/${f.rel}。`);
+      writes.push({ path: f.rel, data });
     }
+    snapshot = await writeAll(store, job.id, writes);
+    const written = writes.map((w) => w.path);
     outcome = { kind: 'files', files: written };
     accepted = { at: nowIso(), files: written };
   }
@@ -440,12 +546,13 @@ export async function acceptJob(
   return { job: next, snapshot, outcome };
 }
 
-/** 一步撤销：写回接受前的内容（原来没有的删掉）。只对写了文件的任务有意义。 */
+/** 一步撤销：写回接受前的内容（原来没有的删掉），再删掉备份。只对写了文件的任务有意义。 */
 export async function undoAccept(store: WorkspaceStore, job: JobRecord, snapshot: AcceptSnapshot): Promise<JobRecord> {
   for (const b of [...snapshot.before].reverse()) {
     if (b.data === null) await store.remove(b.path).catch(() => undefined);
     else await store.write(b.path, b.data);
   }
+  await clearUndo(store, job.id);
   const next: JobRecord = { ...job, accepted: null };
   await saveJob(store, next);
   return next;

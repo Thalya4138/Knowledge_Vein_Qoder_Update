@@ -19,7 +19,7 @@ import type { Content } from './exporting';
 import { Inspector, type Verdicts } from './Inspector';
 import { PRESETS, presetResult } from './presets';
 import { loadThreads, saveThreads, uid, type Thread, type Turn } from './threads';
-import { OffloadEntry } from '../offload/OffloadPanel';
+import { OffloadEntry } from '../offload/OffloadEntry';
 import { TurnView } from './TurnView';
 import '../../styles/connection.css';
 

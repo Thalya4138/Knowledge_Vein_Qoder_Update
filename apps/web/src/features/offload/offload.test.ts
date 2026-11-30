@@ -12,10 +12,13 @@ import {
   checkLessonMarkdown,
   createJob,
   discardJob,
+  editedSinceAccept,
   inspectJob,
+  isCoreFile,
   isDeliverable,
   isStale,
   listJobs,
+  loadSnapshot,
   newJobId,
   parseStatus,
   previewPath,
@@ -350,5 +353,69 @@ describe('一轮完整往返（内存工作区模拟 agent）', () => {
     const ins = await inspectJob(store, job);
     expect(ins.acceptable).toBe(false);
     expect(ins.general.some((x) => x.includes('不是合法的 JSON'))).toBe(true);
+  });
+
+  it('其他：交付里的核心文件与会覆盖的已有文件被点名；讲义不算核心', async () => {
+    const { store, data } = memoryStore({ 'graph.json': demoGraph, 'notes/a.md': '# a\n' }, 'folder');
+    const job = await createJob(store, 'w', { kind: 'free', goal: '统一术语', materials: [] }, 'claude');
+    const dir = `.vein/jobs/${job.id}`;
+    data.set(`${dir}/out/graph.json`, '{"nodes":[],"relations":[]}');
+    data.set(`${dir}/out/notes/a.md`, '# a 改\n');
+    data.set(`${dir}/out/notes/b.md`, '# b\n');
+    data.set(`${dir}/out/REPORT.md`, '好了');
+    const ins = await inspectJob(store, job);
+    expect(ins.core).toEqual(['graph.json']);
+    expect([...ins.overwrites].sort()).toEqual(['graph.json', 'notes/a.md']);
+    expect(isCoreFile('maps/memory.json')).toBe(true);
+    expect(isCoreFile('resources/manifest.json')).toBe(true);
+    expect(isCoreFile('notes/graph.json')).toBe(false);
+  });
+
+  it('撤销备份落在任务目录：模拟刷新页面后读回快照照样能撤销，撤销后备份删掉', async () => {
+    const { store, data } = memoryStore({ 'graph.json': '{"old":1}' }, 'folder');
+    const job = await createJob(store, 'w', { kind: 'free', goal: 'g', materials: [] }, 'claude');
+    const dir = `.vein/jobs/${job.id}`;
+    data.set(`${dir}/out/graph.json`, '{"new":1}');
+    data.set(`${dir}/out/notes/新.md`, '# 新\n');
+    const ins = await inspectJob(store, job);
+    const { job: accepted } = await acceptJob(store, job, ins.files, 'Claude Code');
+    expect(data.get('graph.json')).toBe('{"new":1}');
+
+    // 刷新：内存里的快照没了，只剩硬盘
+    const restored = await loadSnapshot(store, job.id);
+    expect(restored?.before.map((b) => b.path).sort()).toEqual(['graph.json', 'notes/新.md']);
+    expect(await editedSinceAccept(store, restored!)).toEqual([]);
+
+    await undoAccept(store, accepted, restored!);
+    expect(data.get('graph.json')).toBe('{"old":1}');
+    expect(data.has('notes/新.md')).toBe(false);
+    expect([...data.keys()].some((k) => k.startsWith(`${dir}/undo/`))).toBe(false);
+    expect(await loadSnapshot(store, job.id)).toBeNull();
+  });
+
+  it('接受后又手改过的文件，撤销前能查出来', async () => {
+    const { store, data } = memoryStore({}, 'folder');
+    const job = await createJob(store, 'w', { kind: 'free', goal: 'g', materials: [] }, 'claude');
+    data.set(`.vein/jobs/${job.id}/out/notes/x.md`, '# x\n');
+    data.set(`.vein/jobs/${job.id}/out/notes/y.md`, '# y\n');
+    const ins = await inspectJob(store, job);
+    const { snapshot } = await acceptJob(store, job, ins.files, 'Claude Code');
+    data.set('notes/x.md', '# x\n\n我后来补的一段。\n');
+    data.delete('notes/y.md');
+    expect((await editedSinceAccept(store, snapshot)).sort()).toEqual(['notes/x.md', 'notes/y.md']);
+  });
+
+  it('返工后再接受：撤销回到 agent 第一次动手之前', async () => {
+    const { store, data } = memoryStore({ 'notes/a.md': '原版' }, 'folder');
+    const job = await createJob(store, 'w', { kind: 'free', goal: 'g', materials: [] }, 'claude');
+    const out = `.vein/jobs/${job.id}/out/notes/a.md`;
+    data.set(out, '第一版');
+    const first = await acceptJob(store, job, (await inspectJob(store, job)).files, 'Claude Code');
+    const reworked = await reworkJob(store, first.job, '再改', []);
+    data.set(out, '第二版');
+    const second = await acceptJob(store, reworked, (await inspectJob(store, reworked)).files, 'Claude Code');
+    expect(data.get('notes/a.md')).toBe('第二版');
+    await undoAccept(store, second.job, (await loadSnapshot(store, job.id))!);
+    expect(data.get('notes/a.md')).toBe('原版');
   });
 });

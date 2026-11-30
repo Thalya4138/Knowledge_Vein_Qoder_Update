@@ -10,7 +10,7 @@ import { usePrefs, useT } from '../../ui/prefs';
 import { MiniTerrain } from '../../ui/cover/Terrain';
 import { Icon } from '../../ui/Icon';
 import { loadMaps, mapWriter, MEMORY_PATH, MIND_PATH, savedLabel, type MemoryState, type WorkspaceMaps } from './maps';
-import { OffloadEntry } from '../offload/OffloadPanel';
+import { OffloadEntry } from '../offload/OffloadEntry';
 import { MapGenerate } from './MapGenerate';
 import { MindAssist } from './MindAssist';
 import type { MindCanvas } from './mindCanvas';

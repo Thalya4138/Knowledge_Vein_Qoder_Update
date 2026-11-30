@@ -1,5 +1,6 @@
 # 知脉 · Vein
-版权所有，侵权必究
+
+代码以 [MIT 许可](LICENSE)开源。示例知识库引用的第三方材料（MIT OpenCourseWare 讲义与视频、Wikipedia 引文）不适用 MIT，按各自来源的许可使用，清单见 [`content/demo/linear-algebra/rendered/README.md`](content/demo/linear-algebra/rendered/README.md)。
 
 把课程材料变成**人愿意读、能长期维护**的讲义；把抽象概念变成**能动手验证**的实验；
 把已学知识之间**有依据的联系**发现出来；把这些沉淀成**自己能编辑、能回忆**的知识网络。

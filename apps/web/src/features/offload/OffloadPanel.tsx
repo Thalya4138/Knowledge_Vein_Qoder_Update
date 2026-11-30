@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { useWorkspace } from '../../app/WorkspaceProvider';
 import { useTask } from '../../app/taskStore';
@@ -17,9 +16,11 @@ import {
   acceptJob,
   createJob,
   discardJob,
+  editedSinceAccept,
   inspectJob,
   isStale,
   listJobs,
+  loadSnapshot,
   previewPath,
   readStatus,
   refreshPreview,
@@ -31,17 +32,17 @@ import {
   type JobRecord,
   type JobStatus,
 } from './jobs';
-import '../../styles/offload.css';
 import { BOARD_KINDS, BROWSER_TOOLS, outlineText, parseOutline, type Board, type JobKind, type JobSpec } from './taskDoc';
 
 const POLL_MS = 4000;
 
-const BOARD_NAME: Record<Board, [string, string]> = {
-  workspace: ['学习工作台', 'Workspace'],
-  lab: ['可视化实验室', 'Lab'],
-  connection: ['关联探索', 'Connections'],
-  atlas: ['记忆图谱', 'Atlas'],
-};
+/** 页面可以接手的接受结果：关联探索要把对话登记进自己的历史，图谱要重读导图 */
+export interface OffloadHooks {
+  onAccepted?: (outcome: AcceptOutcome) => void;
+  onUndone?: () => void;
+}
+
+/* 工具栏按钮与抽屉在 OffloadEntry.tsx；本文件是点开后才加载的面板本体 */
 
 const KIND_NAME: Record<JobKind, [string, string]> = {
   lesson: ['讲义', 'Lessons'],
@@ -50,51 +51,6 @@ const KIND_NAME: Record<JobKind, [string, string]> = {
   explore: ['关联探索', 'Exploration'],
   mind: ['思维导图', 'Mind map'],
 };
-
-/** 页面可以接手的接受结果：关联探索要把对话登记进自己的历史，图谱要重读导图 */
-export interface OffloadHooks {
-  onAccepted?: (outcome: AcceptOutcome) => void;
-  onUndone?: () => void;
-}
-
-/**
- * 每个板块工具栏里的「本机 agent」按钮：点开从右侧滑出面板。任务类型由板块决定（BOARD_KINDS），
- * 只对当前打开的本地文件夹工作区生效——agent 要能在硬盘上看见这些文件。
- */
-export function OffloadEntry({ board, defaultMode, className = 'key small', ...hooks }: { board: Board; defaultMode?: ModeId; className?: string } & OffloadHooks) {
-  const tr = useT();
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [open]);
-  return (
-    <>
-      <button type="button" className={`${className} offload-entry`} aria-expanded={open} onClick={() => setOpen((v) => !v)} title={tr('把长任务交给你电脑上的 agent', 'Hand a long task to an agent on your computer')}>
-        <Icon name="computer" />
-        {tr('本机 agent', 'Local agent')}
-      </button>
-      {open &&
-        createPortal(
-          <aside className="offload-drawer" role="dialog" aria-label={tr('交给本机 agent', 'Hand off to a local agent')}>
-            <header className="offload-drawer-head">
-              <p>
-                {tr('交给本机 agent', 'Hand off to a local agent')}
-                <span> · {tr(...BOARD_NAME[board])}</span>
-              </p>
-              <button type="button" className="btn quiet" aria-label={tr('关闭', 'Close')} onClick={() => setOpen(false)}>
-                <Icon name="close" />
-              </button>
-            </header>
-            <OffloadPanel board={board} defaultMode={defaultMode} {...hooks} />
-          </aside>,
-          document.body,
-        )}
-    </>
-  );
-}
 
 type StoreState = { kind: 'none' } | { kind: 'loading' } | { kind: 'auth' } | { kind: 'missing'; message: string } | { kind: 'ready'; store: WorkspaceStore };
 
@@ -112,6 +68,10 @@ export function OffloadPanel({ board, defaultMode, onAccepted, onUndone }: { boa
   const [status, setStatus] = useState<JobStatus | null>(null);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [snapshot, setSnapshot] = useState<AcceptSnapshot | null>(null);
+  /** 交付里有核心文件时，第一次点「接受」只亮出确认 */
+  const [confirmCore, setConfirmCore] = useState(false);
+  /** 撤销前查到的、接受后又被改过的文件；非 null 时第二次点才真撤销 */
+  const [edited, setEdited] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [reworkNote, setReworkNote] = useState('');
   const [message, setMessage] = useState<string | null>(null);
@@ -176,12 +136,27 @@ export function OffloadPanel({ board, defaultMode, onAccepted, onUndone }: { boa
     };
   }, [store, active, view, lang]);
 
+  // 撤销备份在硬盘上：刷新页面或重开面板后，已接受的任务照样能撤销
+  const activeAccepted = active?.accepted?.at ?? null;
+  useEffect(() => {
+    if (!store || !activeId || !activeAccepted) return;
+    let alive = true;
+    void loadSnapshot(store, activeId).then((s) => alive && setSnapshot((cur) => cur ?? s));
+    return () => {
+      alive = false;
+    };
+  }, [store, activeId, activeAccepted]);
+  // 产物变了（返工、重新检查），上一次的确认不再作数
+  useEffect(() => setConfirmCore(false), [inspection]);
+
   const openJob = (id: string) => {
     setActiveId(id);
     setView('job');
     setStatus(null);
     setInspection(null);
     setSnapshot(null);
+    setConfirmCore(false);
+    setEdited(null);
     setReworkNote('');
     setMessage(null);
     lastState.current = null;
@@ -258,6 +233,11 @@ export function OffloadPanel({ board, defaultMode, onAccepted, onUndone }: { boa
   const accept = () =>
     run(tr('接受失败', 'Accept failed'), async () => {
       if (!active || !inspection) return;
+      if (inspection.core.length && !confirmCore) {
+        setConfirmCore(true);
+        return;
+      }
+      setConfirmCore(false);
       const res = await acceptJob(store, active, inspection.files, executorById(active.executor).name, lang);
       setSnapshot(res.snapshot.before.length ? res.snapshot : null);
       setJobs((all) => all.map((j) => (j.id === res.job.id ? res.job : j)));
@@ -280,6 +260,14 @@ export function OffloadPanel({ board, defaultMode, onAccepted, onUndone }: { boa
   const undo = () =>
     run(tr('撤销失败', 'Undo failed'), async () => {
       if (!active || !snapshot) return;
+      if (edited === null) {
+        const changed = await editedSinceAccept(store, snapshot);
+        if (changed.length) {
+          setEdited(changed);
+          return;
+        }
+      }
+      setEdited(null);
       const next = await undoAccept(store, active, snapshot);
       setSnapshot(null);
       setJobs((all) => all.map((j) => (j.id === next.id ? next : j)));
@@ -380,22 +368,47 @@ export function OffloadPanel({ board, defaultMode, onAccepted, onUndone }: { boa
                 )}
                 {snapshot && (
                   <button type="button" className="btn quiet" onClick={() => void undo()} disabled={busy}>
-                    {tr('撤销接受', 'Undo accept')}
+                    {edited ? tr('仍然撤销', 'Undo anyway') : tr('撤销接受', 'Undo accept')}
                   </button>
                 )}
               </div>
+              {edited && (
+                <p className="answer-foot offload-warn" role="alert">
+                  {tr(
+                    `${edited.join('、')} 在接受之后又被改过。撤销会写回接受前的版本，这些后来的修改会一起丢掉。`,
+                    `${edited.join(', ')} changed after you accepted. Undoing restores the earlier version and drops those later edits.`,
+                  )}
+                </p>
+              )}
             </div>
           ) : (
             inspection &&
             status?.state === 'done' && (
-              <div className="desk-attach">
-                <button type="button" className="btn primary" onClick={() => void accept()} disabled={busy || !inspection.acceptable}>
-                  <Icon name="save" />
-                  {active.kind === 'lesson' || active.kind === 'free'
-                    ? tr(`全部接受（${inspection.files.length} 个文件）`, `Accept all (${inspection.files.length} files)`)
-                    : tr('接受', 'Accept')}
-                </button>
-              </div>
+              <>
+                {confirmCore && (
+                  <p className="answer-foot offload-warn" role="alert">
+                    {tr(
+                      `这次会写入 ${inspection.core.join('、')}。四个板块都从它们读：接受后图谱、导图、资源卡按新文件显示。撤销仍可恢复。`,
+                      `This writes ${inspection.core.join(', ')}, which every board reads from. You can still undo.`,
+                    )}
+                  </p>
+                )}
+                <div className="desk-attach">
+                  <button type="button" className="btn primary" onClick={() => void accept()} disabled={busy || !inspection.acceptable}>
+                    <Icon name="save" />
+                    {confirmCore
+                      ? tr(`确认写入核心文件`, 'Confirm and write core files')
+                      : active.kind === 'lesson' || active.kind === 'free'
+                        ? tr(`全部接受（${inspection.files.length} 个文件）`, `Accept all (${inspection.files.length} files)`)
+                        : tr('接受', 'Accept')}
+                  </button>
+                  {confirmCore && (
+                    <button type="button" className="btn quiet" onClick={() => setConfirmCore(false)}>
+                      {tr('先不接受', 'Not now')}
+                    </button>
+                  )}
+                </div>
+              </>
             )
           )}
 
@@ -776,6 +789,8 @@ function Delivery({ job, inspection }: { job: JobRecord; inspection: Inspection 
   const many = job.kind === 'lesson' || job.kind === 'free';
   const shown = many ? inspection.files.map((f) => f.rel) : Object.keys(inspection.issues);
   const kindName = tr(...KIND_NAME[job.kind]);
+  const overwrites = new Set(inspection.overwrites);
+  const core = new Set(inspection.core);
   return (
     <div className="dock-answer offload-delivery">
       <p className="answer-where">
@@ -793,6 +808,11 @@ function Delivery({ job, inspection }: { job: JobRecord; inspection: Inspection 
             return (
               <li key={rel}>
                 <code>{rel}</code>
+                {core.has(rel) ? (
+                  <span className="offload-warn"> · {overwrites.has(rel) ? tr('覆盖核心文件', 'replaces a core file') : tr('新建核心文件', 'creates a core file')}</span>
+                ) : (
+                  overwrites.has(rel) && <span className="hit-sep"> · {tr('覆盖已有文件', 'replaces an existing file')}</span>
+                )}
                 {xs.length > 0 ? (
                   <details>
                     <summary>{tr(`${xs.length} 处问题`, `${xs.length} issue(s)`)}</summary>
