@@ -47,7 +47,7 @@
    LLM 只在确定性骨架之上接入。
 3. **小步可验证**：一个端到端切片做完再开下一个。不要四个板块同时开工。
 4. **自检**：`npm run typecheck && npm run test && npm run build`。样例数据用
-   `schemas/` 校验。UI 交互截桌面 + 窄屏两张图。
+   `schemas/` 校验。UI 交互截桌面 + 窄屏两张图（写进 `docs/evidence/`，不入库，发版时打包挂 Release）。
 5. **写日志**：日期 / 任务号 / 改了什么 / 怎么验证的 / 已知缺陷 / 下一步。
 6. **不擅自**：不 push `main`（只许 push 自己的 `task/*` 分支，见 `docs/HANDOFF.md` §2）、不部署公网、
    不装付费 API、不改 `content/demo` 里的第三方来源声明。

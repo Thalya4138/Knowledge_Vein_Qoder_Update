@@ -55,7 +55,7 @@ npm run test             # 单元测试（vitest）
 npm run build            # 产物在 apps/web/dist
 ```
 
-浏览器验收脚本（无头 Chrome，自带开发服务器，截图写到 `docs/evidence/`）：
+浏览器验收脚本（无头 Chrome，自带开发服务器，截图写到 `docs/evidence/`，不入库；各版本的截图包见 [`docs/evidence/README.md`](docs/evidence/README.md)）：
 
 ```bash
 node scripts/e2e-tour.mjs        # 导览 22 站逐站走完 + 入门文档 + 中英文 + 窄屏
