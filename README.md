@@ -66,7 +66,7 @@ node scripts/e2e-real-model.mjs  # 真实模型跑实验室与关联探索（需
 node scripts/e2e-connection-pan.mjs
 ```
 
-需要本机装有 Chrome 或 Edge。用例数与产物大小以实跑输出为准，这里不抄写。
+需要本机装有 Chrome、Edge 或 Chromium：按 Windows / macOS / Linux 的常见安装位置自动查找，找不到时用环境变量 `VEIN_CHROME` 指定可执行文件路径。用例数与产物大小以实跑输出为准，这里不抄写。
 
 ---
 

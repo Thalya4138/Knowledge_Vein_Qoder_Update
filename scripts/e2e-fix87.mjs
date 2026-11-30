@@ -1,17 +1,13 @@
 // 验收 #87（接龙 #87）：资源抽屉不再被页眉遮挡——portal 挂 body 后抽屉与遮罩盖住全 viewport。
 // 跑法：node scripts/e2e-fix87.mjs。截图进 docs/evidence/。
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
+import { findChrome } from './chrome-path.mjs';
 
-const CHROME = [
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-].find((p) => existsSync(p));
-if (!CHROME) throw new Error('No Chromium browser found');
+const CHROME = findChrome();
 const PORT = 4187;
 const CDP_PORT = 9351;
 const EVIDENCE = resolve('docs/evidence');
