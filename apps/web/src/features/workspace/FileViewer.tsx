@@ -547,7 +547,8 @@ export function FileViewer({
       alive = false;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [file.id, file.local, file.browser, file.url, nonce]);
+    // file 对象只在文件栏重扫（外挂任务接受 / 撤销、重新授权）时换新：随之重读，显示硬盘上的最新内容
+  }, [file, file.id, file.local, file.browser, file.url, nonce]);
 
   if (error) return <p className="viewer-state">{error}</p>;
   if (!url) return <p className="viewer-state">正在打开…</p>;

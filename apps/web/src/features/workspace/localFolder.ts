@@ -118,10 +118,15 @@ export function forgetLocalFolder(wsId: string): void {
   clearHandles(wsId);
 }
 
+/**
+ * 打开时把字节复制一份再建地址。getFile() 给的是惰性 File：硬盘上的文件一被改写
+ * （外挂任务接受 / 撤销、在 Obsidian 里编辑），由它建的地址就读不出来，阅读器报 Failed to fetch。
+ */
 export async function localFileUrl(id: string): Promise<string> {
   const h = handles.get(id);
   if (!h) throw new Error('需要重新授权这个本地文件夹，才能读取文件。');
-  return URL.createObjectURL(await h.getFile());
+  const f = await h.getFile();
+  return URL.createObjectURL(new Blob([await f.arrayBuffer()], { type: f.type }));
 }
 
 export async function saveLocalText(id: string, text: string): Promise<void> {
