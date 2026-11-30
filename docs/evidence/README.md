@@ -6,8 +6,8 @@
 
 | 版本 | 对应 | 截图包 |
 |---|---|---|
-| `v-contest` | 比赛提交版（2026-11-29） | [evidence-v-contest.zip](https://github.com/Thalya4138/Knowledge_Vein_Qoder_Update/releases/tag/v-contest) |
-| `v-1130` | 本机 agent 外挂任务版（2026-11-30） | [evidence-v-1130.zip](https://github.com/Thalya4138/Knowledge_Vein_Qoder_Update/releases/tag/v-1130) |
+| `v-contest` | 比赛提交版（2026-11-29） | [evidence-v-contest.zip](https://github.com/Thalya4138/Knowledge_Vein_Update/releases/tag/v-contest) |
+| `v-1130` | 本机 agent 外挂任务版（2026-11-30） | [evidence-v-1130.zip](https://github.com/Thalya4138/Knowledge_Vein_Update/releases/tag/v-1130) |
 
 zip 里的路径是 `docs/evidence/<文件名>.png`，在仓库根目录解压即可。`DEVELOPMENT_LOG.md`、`HANDOFF.md`、`DECISIONS.md` 里提到的截图文件名，都能在对应版本的包里找到，或在本地重跑对应脚本生成。
 
