@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const idb = vi.hoisted(() => {
-  const state = { getAll: [] as unknown[] };
+  const state = { getAll: [] as unknown[], gate: null as Promise<void> | null };
   return {
     state,
     idbGetAll: vi.fn(),
@@ -13,7 +13,8 @@ const idb = vi.hoisted(() => {
 vi.mock('../store/idb', () => ({
   idbGetAll: (...a: unknown[]) => {
     idb.idbGetAll(...a);
-    return Promise.resolve(idb.state.getAll);
+    const records = idb.state.getAll;
+    return (idb.state.gate ?? Promise.resolve()).then(() => records);
   },
   idbPut: (...a: unknown[]) => {
     idb.idbPut(...a);
@@ -41,6 +42,7 @@ const doneRecord = {
 beforeEach(() => {
   vi.clearAllMocks();
   idb.state.getAll = [];
+  idb.state.gate = null;
 });
 
 describe('后台任务 · 断点续看（成品落盘 IndexedDB）', () => {
@@ -109,6 +111,25 @@ describe('后台任务 · 断点续看（成品落盘 IndexedDB）', () => {
     expect(ts.taskSnapshot().p1).toMatchObject({ id: 'p1', board: 'atlas', status: 'done', result: { nodes: [] } });
     expect(ts.taskSnapshot().p1?.progress).toBeNull();
     expect(ts.taskSnapshot().p1?.backgrounded).toBe(false);
+  });
+
+  it('恢复：读回之前已被清掉或重开的 id 不再被旧成品盖回', async () => {
+    let open!: () => void;
+    idb.state.gate = new Promise<void>((r) => (open = r));
+    idb.state.getAll = [doneRecord, { ...doneRecord, id: 'p2' }, { ...doneRecord, id: 'p3' }];
+    vi.resetModules();
+    const ts = await import('./taskStore');
+
+    // IndexedDB 还没读回：页面先清掉 p1（例如实验室按地址读回了另一次结果）、重开 p2
+    ts.clearTask('p1');
+    ts.beginTask('p2', 'lab', '新一轮');
+    open();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(ts.taskSnapshot().p1).toBeUndefined();
+    expect(ts.taskSnapshot().p2).toMatchObject({ status: 'running', label: '新一轮' });
+    // 没被碰过的照常恢复
+    expect(ts.taskSnapshot().p3).toMatchObject({ status: 'done' });
   });
 
   it('恢复：过期记录（>24h）跳过并删除', async () => {

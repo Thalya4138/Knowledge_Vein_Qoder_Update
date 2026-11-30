@@ -5,22 +5,18 @@
 // 水印：每页文本层只有水印串仍判扫描件；页图原样发出（不抹），系统提示词让模型忽略水印（像素断言）。
 // 跑法：node scripts/e2e-scan-ask.mjs。截图进 docs/evidence/。
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { deflateSync } from 'node:zlib';
 import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
+import { findChrome } from './chrome-path.mjs';
 
 // 水印款 PDF 嵌入真字体程序（Liberation Sans，随 pdfjs-dist 自带）：不带字体程序的标准字体
 // 在无字体数据的渲染路径上会拖垮浏览器，嵌进去就完全走本地字形，不依赖任何外部字体资源。
 const SANS_TTF = readFileSync(new URL('../node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf', import.meta.url));
 
-const CHROME = [
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-].find((p) => existsSync(p));
-if (!CHROME) throw new Error('No Chromium browser found');
+const CHROME = findChrome();
 const PORT = 4193;
 const CDP_PORT = 9350;
 const EVIDENCE = resolve('docs/evidence');

@@ -127,6 +127,17 @@ function forget(id: string) {
 }
 
 let restored = false;
+/**
+ * 恢复是异步的：读回 IndexedDB 之前，页面可能已经对同一个 id 开了新任务、清掉了旧任务或盖了新结果
+ * （例如整页重载后实验室按地址里的 run 读回别的结果，先 clearTask）。这些 id 记下来，恢复时跳过，
+ * 否则读回的旧成品会把页面刚做的决定盖掉。恢复结束后清空。
+ */
+let restoring = true;
+const touchedWhileRestoring = new Set<string>();
+const touch = (id: string) => {
+  if (restoring) touchedWhileRestoring.add(id);
+};
+
 function restoreTasks() {
   if (restored) return;
   restored = true;
@@ -139,7 +150,7 @@ function restoreTasks() {
           void idbDelete('tasks', r.id).catch(() => undefined);
           continue;
         }
-        if (tasks.has(r.id)) continue;
+        if (tasks.has(r.id) || touchedWhileRestoring.has(r.id)) continue;
         tasks.set(r.id, {
           id: r.id,
           board: r.board,
@@ -155,7 +166,11 @@ function restoreTasks() {
       }
       if (changed) publish();
     })
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .finally(() => {
+      restoring = false;
+      touchedWhileRestoring.clear();
+    });
 }
 restoreTasks();
 
@@ -198,6 +213,7 @@ function bindBeforeUnload() {
 export function beginTask(id: string, board: Board, label: string): TaskHandle {
   bindVisibility();
   bindBeforeUnload();
+  touch(id);
   controllers.get(id)?.abort();
   const ctrl = new AbortController();
   controllers.set(id, ctrl);
@@ -247,6 +263,7 @@ export function beginTask(id: string, board: Board, label: string): TaskHandle {
 
 /** 用户点「停止」：中止请求并把任务标成 stopped（组件不卸载也会中止）。 */
 export function stopTask(id: string) {
+  touch(id);
   controllers.get(id)?.abort();
   const t = tasks.get(id);
   if (!t || t.status !== 'running') return;
@@ -258,6 +275,7 @@ export function stopTask(id: string) {
 
 /** 清掉某个任务（例如显示切到与它无关的内容时）；若仍在跑会一并中止。 */
 export function clearTask(id: string) {
+  touch(id);
   controllers.get(id)?.abort();
   forget(id);
   if (tasks.delete(id)) publish();

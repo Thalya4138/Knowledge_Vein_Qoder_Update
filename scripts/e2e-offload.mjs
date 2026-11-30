@@ -3,17 +3,13 @@
 // 读写走的是与真实文件夹同一套 FileSystemDirectoryHandle 接口。
 // 跑法：node scripts/e2e-offload.mjs。截图进 docs/evidence/。
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'vite';
+import { findChrome } from './chrome-path.mjs';
 
-const CHROME = [
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-].find((p) => existsSync(p));
-if (!CHROME) throw new Error('No Chromium browser found');
+const CHROME = findChrome();
 const PORT = 4188;
 const CDP_PORT = 9352;
 // 与真实流程一致：扫描时工作区 id 取 local:<文件夹名>
