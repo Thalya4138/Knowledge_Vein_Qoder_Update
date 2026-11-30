@@ -1,16 +1,12 @@
 // 字体修复验收：实验室页面的模型文字 / 问题气泡 / 顶栏名不再使用子集字体。
 // 跑法：先起 vite（npm run dev），再 node scripts/e2e-fontfix.mjs。截图进 docs/evidence/。
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { findChrome } from './chrome-path.mjs';
 
-const CHROME = [
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-].find((p) => existsSync(p));
-if (!CHROME) throw new Error('No Chromium browser found');
+const CHROME = findChrome();
 
 const APP = 'http://localhost:5173/lab?ws=linear-algebra&viz=viz.photosynthesis';
 const CDP_PORT = 9351;
