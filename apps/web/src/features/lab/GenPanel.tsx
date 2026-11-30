@@ -135,10 +135,13 @@ export function GenPanel({
   // 恢复：任务出结果（同屏完成或切路由回来），把结果落成本地 run、存进工作区、告诉外面
   useEffect(() => {
     if (!taskDone) return;
+    // 地址里已经点名了某一次（打开历史、整页重载后读回）：仓库里别的那一次（例如重载后从 IndexedDB 恢复的上一次生成）不能盖上来。
+    // 修复不换 id，所以同一次的修复结果照常落下。
+    if (runId && taskDone.id !== runId) return;
     if (current.current && versionOf(current.current) === versionOf(taskDone)) return;
     void applyRun(taskDone);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskDone, store, onRun]);
+  }, [taskDone, runId, store, onRun]);
 
   /** 沙箱报告结果：失败且还没自动修过，就修一次 */
   const onOutcome = (o: Outcome) => {
